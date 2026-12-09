@@ -3,6 +3,7 @@ import { claimExecution } from "./claimExecution.js";
 import { renewExecutionLease } from "./renewExecutionLease.js";
 import { runWithHeartbeat } from "./runWithHeartbeat.js";
 import logger from "../logger.js";
+import { processExecutionSteps } from "./processExecutionSteps.js";
 
 export async function processExecution(job) {
   const { executionId, requestId } = job.data;
@@ -70,21 +71,19 @@ export async function processExecution(job) {
     throw new Error(`Execution ${executionId} lost its lease`);
   }
 
-  // Placeholder for the actual workflow steps.
-  await runWithHeartbeat(executionId, workerToken, async (signal) => {
-    await new Promise((resolve, reject) => {
-      const timer = setTimeout(resolve, 1000);
+  const stepSummary = await runWithHeartbeat(
+    executionId,
+    workerToken,
+    (signal) => processExecutionSteps(executionId, workerToken, signal),
+  );
 
-      signal.addEventListener(
-        "abort",
-        () => {
-          clearTimeout(timer);
-          reject(signal.reason || new Error("Execution aborted"));
-        },
-        { once: true },
-      );
-    });
-  });
+  executionLogger.info(
+    {
+      totalSteps: stepSummary.totalSteps,
+      completedSteps: stepSummary.completedSteps,
+    },
+    "Workflow steps processed",
+  );
 
   const completionResult = await pool.query(
     `UPDATE executions

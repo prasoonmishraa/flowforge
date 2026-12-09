@@ -14,15 +14,21 @@ vi.mock("./renewExecutionLease.js", () => ({
   renewExecutionLease: vi.fn(),
 }));
 
+vi.mock("./processExecutionSteps.js", () => ({
+  processExecutionSteps: vi.fn(),
+}));
+
 import pool from "../db.js";
 import { claimExecution } from "./claimExecution.js";
 import { processExecution } from "./processExecution.js";
 import { renewExecutionLease } from "./renewExecutionLease.js";
+import { processExecutionSteps } from "./processExecutionSteps.js";
 
 describe("processExecution", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     renewExecutionLease.mockReset();
+    processExecutionSteps.mockReset();
   });
 
   it("skips an execution that cannot be claimed", async () => {
@@ -43,6 +49,7 @@ describe("processExecution", () => {
 
     expect(job.updateData).not.toHaveBeenCalled();
     expect(pool.query).not.toHaveBeenCalled();
+    expect(processExecutionSteps).not.toHaveBeenCalled();
   });
 
   it("processes a successfully claimed execution", async () => {
@@ -53,6 +60,12 @@ describe("processExecution", () => {
 
     renewExecutionLease.mockResolvedValueOnce({
       id: "42",
+    });
+
+    processExecutionSteps.mockResolvedValueOnce({
+      executionId: "42",
+      totalSteps: 2,
+      completedSteps: 2,
     });
 
     pool.query.mockResolvedValueOnce({
@@ -81,6 +94,14 @@ describe("processExecution", () => {
 
     expect(renewExecutionLease).toHaveBeenCalledWith("42", "worker-token");
 
+    expect(processExecutionSteps).toHaveBeenCalledOnce();
+
+    expect(processExecutionSteps).toHaveBeenCalledWith(
+      "42",
+      "worker-token",
+      expect.any(AbortSignal),
+    );
+
     expect(pool.query).toHaveBeenCalledOnce();
   });
 
@@ -92,6 +113,12 @@ describe("processExecution", () => {
 
     renewExecutionLease.mockResolvedValueOnce({
       id: "42",
+    });
+
+    processExecutionSteps.mockResolvedValueOnce({
+      executionId: "42",
+      totalSteps: 2,
+      completedSteps: 2,
     });
 
     pool.query.mockResolvedValueOnce({
@@ -107,6 +134,8 @@ describe("processExecution", () => {
     await expect(processExecution(job)).rejects.toThrow(
       "Execution 42 could not be marked completed",
     );
+
+    expect(processExecutionSteps).toHaveBeenCalledOnce();
 
     expect(job.updateData).toHaveBeenCalledWith({
       executionId: "42",
@@ -137,6 +166,7 @@ describe("processExecution", () => {
     });
 
     expect(pool.query).not.toHaveBeenCalled();
+    expect(processExecutionSteps).not.toHaveBeenCalled();
   });
 
   it("releases its claim when persisting the worker token fails", async () => {
@@ -168,5 +198,6 @@ describe("processExecution", () => {
     expect(values).toEqual(["42", "worker-token"]);
 
     expect(renewExecutionLease).not.toHaveBeenCalled();
+    expect(processExecutionSteps).not.toHaveBeenCalled();
   });
 });

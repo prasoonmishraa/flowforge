@@ -1,0 +1,274 @@
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import pool from "../../src/db.js";
+import { processExecutionSteps } from "../../src/workers/processExecutionSteps.js";
+import { registerStepHandler } from "../../src/workers/stepHandlers.js";
+
+if (process.env.DB_NAME !== "flowforge_test") {
+  throw new Error(
+    `Integration tests must use flowforge_test, not ${process.env.DB_NAME}`,
+  );
+}
+
+registerStepHandler("integration-failure", async () => {
+  throw new Error("Simulated integration step failure");
+});
+
+describe("Sequential execution step processing", () => {
+  let workflowId;
+  let executionId;
+
+  const workerToken = "11111111-1111-4111-8111-111111111111";
+
+  beforeAll(async () => {
+    const workflowResult = await pool.query(
+      `INSERT INTO workflows (name)
+       VALUES ($1)
+       RETURNING id`,
+      ["Execution Steps Integration Test Workflow"],
+    );
+
+    workflowId = workflowResult.rows[0].id;
+
+    const executionResult = await pool.query(
+      `INSERT INTO executions (
+         workflow_id,
+         status,
+         worker_token,
+         locked_until
+       )
+       VALUES (
+         $1,
+         'running',
+         $2,
+         NOW() + INTERVAL '5 minutes'
+       )
+       RETURNING id`,
+      [workflowId, workerToken],
+    );
+
+    executionId = executionResult.rows[0].id;
+
+    await pool.query(
+      `INSERT INTO execution_steps (
+         execution_id,
+         name,
+         step_type,
+         config,
+         position
+       )
+       VALUES
+         ($1, $2, $3, $4, $5),
+         ($1, $6, $7, $8, $9)`,
+      [
+        executionId,
+        "Compress Video",
+        "compress",
+        JSON.stringify({ quality: "high", format: "mp4" }),
+        1,
+        "Generate Thumbnail",
+        "thumbnail",
+        JSON.stringify({ width: 1280, height: 720 }),
+        2,
+      ],
+    );
+  });
+
+  afterAll(async () => {
+    if (workflowId !== undefined) {
+      await pool.query("DELETE FROM executions WHERE workflow_id = $1", [
+        workflowId,
+      ]);
+
+      await pool.query("DELETE FROM workflows WHERE id = $1", [workflowId]);
+    }
+
+    await pool.end();
+  });
+
+  it("processes steps sequentially and persists their results", async () => {
+    const controller = new AbortController();
+
+    const summary = await processExecutionSteps(
+      executionId,
+      workerToken,
+      controller.signal,
+    );
+
+    expect(summary).toEqual({
+      executionId,
+      totalSteps: 2,
+      completedSteps: 2,
+    });
+
+    const result = await pool.query(
+      `SELECT
+         name,
+         status,
+         attempts,
+         result,
+         started_at,
+         finished_at,
+         last_error
+       FROM execution_steps
+       WHERE execution_id = $1
+       ORDER BY position`,
+      [executionId],
+    );
+
+    expect(result.rows).toHaveLength(2);
+
+    expect(result.rows[0]).toMatchObject({
+      name: "Compress Video",
+      status: "completed",
+      attempts: 1,
+      result: {
+        message: "Video compression simulated successfully",
+        config: { quality: "high", format: "mp4" },
+      },
+      last_error: null,
+    });
+
+    expect(result.rows[1]).toMatchObject({
+      name: "Generate Thumbnail",
+      status: "completed",
+      attempts: 1,
+      result: {
+        message: "Thumbnail generation simulated successfully",
+        config: { width: 1280, height: 720 },
+      },
+      last_error: null,
+    });
+
+    for (const step of result.rows) {
+      expect(step.started_at).not.toBeNull();
+      expect(step.finished_at).not.toBeNull();
+    }
+  });
+
+  it("skips previously completed steps when processing again", async () => {
+    const controller = new AbortController();
+
+    const summary = await processExecutionSteps(
+      executionId,
+      workerToken,
+      controller.signal,
+    );
+
+    expect(summary).toEqual({
+      executionId,
+      totalSteps: 2,
+      completedSteps: 2,
+    });
+
+    const result = await pool.query(
+      `SELECT name, status, attempts
+       FROM execution_steps
+       WHERE execution_id = $1
+       ORDER BY position`,
+      [executionId],
+    );
+
+    expect(result.rows).toEqual([
+      {
+        name: "Compress Video",
+        status: "completed",
+        attempts: 1,
+      },
+      {
+        name: "Generate Thumbnail",
+        status: "completed",
+        attempts: 1,
+      },
+    ]);
+  });
+
+  it("marks a failed step and leaves subsequent steps pending", async () => {
+    const failureToken = "22222222-2222-4222-8222-222222222222";
+
+    const executionResult = await pool.query(
+      `INSERT INTO executions (
+         workflow_id,
+         status,
+         worker_token,
+         locked_until
+       )
+       VALUES (
+         $1,
+         'running',
+         $2,
+         NOW() + INTERVAL '5 minutes'
+       )
+       RETURNING id`,
+      [workflowId, failureToken],
+    );
+
+    const failureExecutionId = executionResult.rows[0].id;
+
+    await pool.query(
+      `INSERT INTO execution_steps (
+         execution_id,
+         name,
+         step_type,
+         config,
+         position
+       )
+       VALUES
+         ($1, $2, $3, $4, $5),
+         ($1, $6, $7, $8, $9)`,
+      [
+        failureExecutionId,
+        "Failing Step",
+        "integration-failure",
+        JSON.stringify({ shouldFail: true }),
+        1,
+        "Step After Failure",
+        "compress",
+        JSON.stringify({ quality: "low" }),
+        2,
+      ],
+    );
+
+    const controller = new AbortController();
+
+    await expect(
+      processExecutionSteps(
+        failureExecutionId,
+        failureToken,
+        controller.signal,
+      ),
+    ).rejects.toThrow("Simulated integration step failure");
+
+    const result = await pool.query(
+      `SELECT
+         name,
+         status,
+         attempts,
+         last_error,
+         finished_at
+       FROM execution_steps
+       WHERE execution_id = $1
+       ORDER BY position`,
+      [failureExecutionId],
+    );
+
+    expect(result.rows).toHaveLength(2);
+
+    expect(result.rows[0]).toMatchObject({
+      name: "Failing Step",
+      status: "failed",
+      attempts: 1,
+      last_error: "Simulated integration step failure",
+    });
+
+    expect(result.rows[0].finished_at).not.toBeNull();
+
+    expect(result.rows[1]).toMatchObject({
+      name: "Step After Failure",
+      status: "pending",
+      attempts: 0,
+      last_error: null,
+      finished_at: null,
+    });
+  });
+});

@@ -629,6 +629,28 @@ app.post("/api/workflows/:id/executions", async (req, res, next) => {
     const execution = executionResult.rows[0];
 
     await client.query(
+      `INSERT INTO execution_steps (
+     execution_id,
+     workflow_step_id,
+     name,
+     step_type,
+     config,
+     position
+   )
+   SELECT
+     $1,
+     ws.id,
+     ws.name,
+     ws.step_type,
+     ws.config,
+     ws.position
+   FROM workflow_steps ws
+   WHERE ws.workflow_id = $2
+   ORDER BY ws.position`,
+      [execution.id, execution.workflow_id],
+    );
+
+    await client.query(
       `INSERT INTO outbox_events (
         event_type,
         aggregate_id,
