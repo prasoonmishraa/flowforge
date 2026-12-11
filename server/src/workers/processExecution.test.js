@@ -75,6 +75,8 @@ describe("processExecution", () => {
 
     const job = {
       data: { executionId: "42" },
+      opts: { attempts: 3 },
+      attemptsMade: 0,
       updateData: vi.fn().mockResolvedValue(undefined),
     };
 
@@ -128,6 +130,8 @@ describe("processExecution", () => {
 
     const job = {
       data: { executionId: "42" },
+      opts: { attempts: 3 },
+      attemptsMade: 0,
       updateData: vi.fn().mockResolvedValue(undefined),
     };
 
@@ -199,5 +203,72 @@ describe("processExecution", () => {
 
     expect(renewExecutionLease).not.toHaveBeenCalled();
     expect(processExecutionSteps).not.toHaveBeenCalled();
+  });
+
+  it("expires the execution lease after an intermediate step failure", async () => {
+    const stepError = new Error("Step processing failed");
+
+    claimExecution.mockResolvedValueOnce({
+      id: "42",
+      worker_token: "worker-token",
+    });
+
+    renewExecutionLease.mockResolvedValueOnce({
+      id: "42",
+    });
+
+    processExecutionSteps.mockRejectedValueOnce(stepError);
+
+    pool.query.mockResolvedValueOnce({
+      rowCount: 1,
+      rows: [{ id: "42" }],
+    });
+
+    const job = {
+      data: { executionId: "42" },
+      opts: { attempts: 3 },
+      attemptsMade: 0,
+      updateData: vi.fn().mockResolvedValue(undefined),
+    };
+
+    await expect(processExecution(job)).rejects.toThrow(
+      "Step processing failed",
+    );
+
+    expect(pool.query).toHaveBeenCalledOnce();
+
+    const [query, values] = pool.query.mock.calls[0];
+
+    expect(query).toContain("SET locked_until = NOW()");
+    expect(query).toContain("AND status = 'running'");
+    expect(query).toContain("AND worker_token = $2");
+    expect(query).toContain("AND locked_until > NOW()");
+    expect(values).toEqual(["42", "worker-token"]);
+  });
+
+  it("preserves the execution lease after the final step failure", async () => {
+    const stepError = new Error("Final attempt failed");
+
+    claimExecution.mockResolvedValueOnce({
+      id: "42",
+      worker_token: "worker-token",
+    });
+
+    renewExecutionLease.mockResolvedValueOnce({
+      id: "42",
+    });
+
+    processExecutionSteps.mockRejectedValueOnce(stepError);
+
+    const job = {
+      data: { executionId: "42" },
+      opts: { attempts: 3 },
+      attemptsMade: 2,
+      updateData: vi.fn().mockResolvedValue(undefined),
+    };
+
+    await expect(processExecution(job)).rejects.toThrow("Final attempt failed");
+
+    expect(pool.query).not.toHaveBeenCalled();
   });
 });

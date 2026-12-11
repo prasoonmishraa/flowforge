@@ -35,14 +35,14 @@ export async function processExecution(job) {
     try {
       const releaseResult = await pool.query(
         `UPDATE executions
-       SET status = 'pending',
-           worker_token = NULL,
-           locked_until = NULL,
-           last_heartbeat_at = NULL
-       WHERE id = $1
-         AND status = 'running'
-         AND worker_token = $2
-       RETURNING id`,
+         SET status = 'pending',
+             worker_token = NULL,
+             locked_until = NULL,
+             last_heartbeat_at = NULL
+         WHERE id = $1
+           AND status = 'running'
+           AND worker_token = $2
+         RETURNING id`,
         [executionId, workerToken],
       );
 
@@ -52,7 +52,9 @@ export async function processExecution(job) {
         );
       }
     } catch (releaseError) {
-      error.releaseError = releaseError;
+      if (error instanceof Error) {
+        error.releaseError = releaseError;
+      }
 
       executionLogger.error(
         { err: releaseError },
@@ -71,11 +73,50 @@ export async function processExecution(job) {
     throw new Error(`Execution ${executionId} lost its lease`);
   }
 
-  const stepSummary = await runWithHeartbeat(
-    executionId,
-    workerToken,
-    (signal) => processExecutionSteps(executionId, workerToken, signal),
-  );
+  let stepSummary;
+
+  try {
+    stepSummary = await runWithHeartbeat(executionId, workerToken, (signal) =>
+      processExecutionSteps(executionId, workerToken, signal),
+    );
+  } catch (error) {
+    const maxAttempts = job.opts.attempts ?? 1;
+    const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
+
+    if (!isFinalAttempt) {
+      try {
+        const leaseResult = await pool.query(
+          `UPDATE executions
+           SET locked_until = NOW(),
+               last_heartbeat_at = NOW()
+           WHERE id = $1
+             AND status = 'running'
+             AND worker_token = $2
+             AND locked_until > NOW()
+           RETURNING id`,
+          [executionId, workerToken],
+        );
+
+        if (leaseResult.rowCount === 0) {
+          executionLogger.warn(
+            "Could not expire execution lease for retry: worker ownership was lost",
+          );
+        } else {
+          executionLogger.warn(
+            { attemptsMade: job.attemptsMade },
+            "Step processing failed; execution lease expired for retry",
+          );
+        }
+      } catch (leaseError) {
+        executionLogger.error(
+          { err: leaseError },
+          "Failed to expire execution lease for retry",
+        );
+      }
+    }
+
+    throw error;
+  }
 
   executionLogger.info(
     {
@@ -87,16 +128,16 @@ export async function processExecution(job) {
 
   const completionResult = await pool.query(
     `UPDATE executions
-   SET status = 'completed',
-       finished_at = NOW(),
-       worker_token = NULL,
-       locked_until = NULL,
-       last_heartbeat_at = NULL
-   WHERE id = $1
-     AND status = 'running'
-     AND worker_token = $2
-     AND locked_until > NOW()
-   RETURNING id`,
+     SET status = 'completed',
+         finished_at = NOW(),
+         worker_token = NULL,
+         locked_until = NULL,
+         last_heartbeat_at = NULL
+     WHERE id = $1
+       AND status = 'running'
+       AND worker_token = $2
+       AND locked_until > NOW()
+     RETURNING id`,
     [executionId, workerToken],
   );
 
