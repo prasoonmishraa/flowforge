@@ -172,7 +172,9 @@ describe("processExecutionSteps", () => {
 
     await expect(
       processExecutionSteps("42", "worker-token", controller.signal),
-    ).rejects.toThrow("Cannot start step 1: execution lease was lost");
+    ).rejects.toThrow(
+      "Cannot start step 1: step is not eligible to run or execution lease was lost",
+    );
 
     expect(pool.query).toHaveBeenCalledTimes(2);
   });

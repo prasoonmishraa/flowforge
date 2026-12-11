@@ -44,6 +44,7 @@ export async function processExecutionSteps(executionId, workerToken, signal) {
            updated_at = NOW()
        WHERE es.id = $1
          AND es.execution_id = $2
+         AND es.status IN ('pending', 'failed')
          AND EXISTS (
            SELECT 1
            FROM executions e
@@ -57,7 +58,9 @@ export async function processExecutionSteps(executionId, workerToken, signal) {
     );
 
     if (startResult.rowCount === 0) {
-      throw new Error(`Cannot start step ${step.id}: execution lease was lost`);
+      throw new Error(
+        `Cannot start step ${step.id}: step is not eligible to run or execution lease was lost`,
+      );
     }
 
     try {
@@ -123,7 +126,9 @@ export async function processExecutionSteps(executionId, workerToken, signal) {
           [getErrorMessage(error), step.id, executionId, workerToken],
         );
       } catch (updateError) {
-        error.stepUpdateError = updateError;
+        if (error instanceof Error) {
+          error.stepUpdateError = updateError;
+        }
       }
 
       throw error;
