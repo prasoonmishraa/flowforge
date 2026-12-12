@@ -207,25 +207,38 @@ describe("Sequential execution step processing", () => {
 
     await pool.query(
       `INSERT INTO execution_steps (
-         execution_id,
-         name,
-         step_type,
-         config,
-         position
-       )
-       VALUES
-         ($1, $2, $3, $4, $5),
-         ($1, $6, $7, $8, $9)`,
+        execution_id,
+        name,
+        step_type,
+        config,
+        position,
+        retry_policy
+      )
+      VALUES
+        ($1, $2, $3, $4, $5, $6),
+        ($1, $7, $8, $9, $10, $11)`,
       [
         failureExecutionId,
         "Failing Step",
         "integration-failure",
         JSON.stringify({ shouldFail: true }),
         1,
+        JSON.stringify({
+          maxAttempts: 1,
+          initialDelayMs: 0,
+          backoffMultiplier: 2,
+          maxDelayMs: 0,
+        }),
         "Step After Failure",
         "compress",
         JSON.stringify({ quality: "low" }),
         2,
+        JSON.stringify({
+          maxAttempts: 1,
+          initialDelayMs: 0,
+          backoffMultiplier: 2,
+          maxDelayMs: 0,
+        }),
       ],
     );
 

@@ -16,6 +16,7 @@ vi.mock("./renewExecutionLease.js", () => ({
 
 vi.mock("./processExecutionSteps.js", () => ({
   processExecutionSteps: vi.fn(),
+  StepRetryExhaustedError: class StepRetryExhaustedError extends Error {},
 }));
 
 import pool from "../db.js";

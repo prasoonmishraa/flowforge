@@ -3,7 +3,10 @@ import { claimExecution } from "./claimExecution.js";
 import { renewExecutionLease } from "./renewExecutionLease.js";
 import { runWithHeartbeat } from "./runWithHeartbeat.js";
 import logger from "../logger.js";
-import { processExecutionSteps } from "./processExecutionSteps.js";
+import {
+  processExecutionSteps,
+  StepRetryExhaustedError,
+} from "./processExecutionSteps.js";
 
 export async function processExecution(job) {
   const { executionId, requestId } = job.data;
@@ -80,6 +83,47 @@ export async function processExecution(job) {
       processExecutionSteps(executionId, workerToken, signal),
     );
   } catch (error) {
+    if (error instanceof StepRetryExhaustedError) {
+      const failureResult = await pool.query(
+        `UPDATE executions
+         SET status = 'failed',
+             finished_at = NOW(),
+             worker_token = NULL,
+             locked_until = NULL,
+             last_heartbeat_at = NULL
+         WHERE id = $1
+           AND status = 'running'
+           AND worker_token = $2
+           AND locked_until > NOW()
+         RETURNING id`,
+        [executionId, workerToken],
+      );
+
+      if (failureResult.rowCount === 0) {
+        throw new Error(
+          `Execution ${executionId} could not be marked failed: lease was lost`,
+        );
+      }
+
+      executionLogger.error(
+        {
+          failedStepId: error.stepId,
+          failedStepName: error.stepName,
+          attempts: error.attempts,
+          err: error,
+        },
+        "Execution failed because a step exhausted its retry policy",
+      );
+
+      return {
+        executionId,
+        status: "failed",
+        failedStepId: error.stepId,
+        failedStepName: error.stepName,
+        attempts: error.attempts,
+      };
+    }
+
     const maxAttempts = job.opts.attempts ?? 1;
     const isFinalAttempt = job.attemptsMade + 1 >= maxAttempts;
 

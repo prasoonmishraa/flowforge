@@ -242,7 +242,13 @@ describe("End-to-end workflow retry behavior", () => {
 
     const { executionId, job } = await createAndPublishExecution(workflowId);
 
-    await expect(job.waitUntilFinished(queueEvents, 20000)).rejects.toThrow();
+    const result = await job.waitUntilFinished(queueEvents, 20000);
+
+    expect(result).toMatchObject({
+      executionId,
+      status: "failed",
+      attempts: 3,
+    });
 
     await waitForExecutionStatus(executionId, "failed");
 

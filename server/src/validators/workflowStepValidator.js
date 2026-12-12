@@ -1,48 +1,50 @@
 import { z } from "zod";
 
-export const createWorkflowStepSchema = z.object({
-  name: z
-    .string()
-    .trim()
-    .min(1, "Step name is required")
-    .max(150, "Step name must be 150 characters or fewer"),
+export const stepRetryPolicySchema = z
+  .object({
+    maxAttempts: z.number().int().min(1).max(10),
 
-  step_type: z
-    .string()
-    .trim()
-    .min(1, "Step type is required")
-    .max(100, "Step type must be 100 characters or fewer"),
+    initialDelayMs: z.number().int().min(0).max(60000),
+
+    backoffMultiplier: z.number().min(1).max(10),
+
+    maxDelayMs: z.number().int().min(0).max(300000),
+  })
+  .refine((policy) => policy.maxDelayMs >= policy.initialDelayMs, {
+    message: "maxDelayMs must be greater than or equal to initialDelayMs",
+    path: ["maxDelayMs"],
+  });
+
+const defaultRetryPolicy = {
+  maxAttempts: 3,
+  initialDelayMs: 1000,
+  backoffMultiplier: 2,
+  maxDelayMs: 10000,
+};
+
+export const createWorkflowStepSchema = z.object({
+  name: z.string().trim().min(1).max(150),
+
+  step_type: z.string().trim().min(1).max(100),
 
   config: z.record(z.string(), z.unknown()).default({}),
 
-  position: z
-    .number()
-    .int("Step position must be an integer")
-    .positive("Step position must be a positive integer"),
+  retry_policy: stepRetryPolicySchema.default(defaultRetryPolicy),
+
+  position: z.number().int().positive(),
 });
+
 export const updateWorkflowStepSchema = z
   .object({
-    name: z
-      .string()
-      .trim()
-      .min(1, "Step name cannot be empty")
-      .max(150, "Step name must be 150 characters or fewer")
-      .optional(),
+    name: z.string().trim().min(1).max(150).optional(),
 
-    step_type: z
-      .string()
-      .trim()
-      .min(1, "Step type cannot be empty")
-      .max(100, "Step type must be 100 characters or fewer")
-      .optional(),
+    step_type: z.string().trim().min(1).max(100).optional(),
 
     config: z.record(z.string(), z.unknown()).optional(),
 
-    position: z
-      .number()
-      .int("Step position must be an integer")
-      .positive("Step position must be a positive integer")
-      .optional(),
+    retry_policy: stepRetryPolicySchema.optional(),
+
+    position: z.number().int().positive().optional(),
   })
   .refine((data) => Object.keys(data).length > 0, {
     message: "At least one field must be provided",

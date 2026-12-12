@@ -186,10 +186,10 @@ describe("Workflow ID validation", () => {
 describe("POST /api/workflows/:id/executions", () => {
   it("creates a pending execution for an active workflow", async () => {
     mockClient.query
-      .mockResolvedValueOnce({ rows: [] }) // BEGIN
+      .mockResolvedValueOnce({ rows: [] })
       .mockResolvedValueOnce({
         rows: [{ id: "1", is_active: true }],
-      }) // SELECT workflow
+      })
       .mockResolvedValueOnce({
         rows: [
           {
@@ -201,11 +201,19 @@ describe("POST /api/workflows/:id/executions", () => {
             created_at: "2026-10-21T13:00:00.000Z",
           },
         ],
-      }) // INSERT execution
-      .mockResolvedValueOnce({ rows: [] }) // INSERT outbox event
-      .mockResolvedValueOnce({ rows: [] }); // COMMIT
+      })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] })
+      .mockResolvedValueOnce({ rows: [] });
 
     const response = await request(app).post("/api/workflows/1/executions");
+
+    const snapshotInsertCall = mockClient.query.mock.calls.find(([sql]) =>
+      sql.includes("INSERT INTO execution_steps"),
+    );
+
+    expect(snapshotInsertCall).toBeDefined();
+    expect(snapshotInsertCall[0]).toContain("ws.retry_policy");
 
     expect(response.status).toBe(201);
     expect(response.body.execution.status).toBe("pending");
@@ -353,8 +361,9 @@ describe("POST /api/workflows/:id/executions", () => {
           },
         ],
       }) // INSERT execution
+      .mockResolvedValueOnce({ rows: [] }) // INSERT execution steps
       .mockRejectedValueOnce(new Error("Outbox insertion failed"))
-      .mockResolvedValueOnce({ rows: [] });
+      .mockResolvedValueOnce({ rows: [] }); // ROLLBACK
 
     const response = await request(app).post("/api/workflows/1/executions");
 
@@ -588,7 +597,16 @@ describe("POST /api/workflows/:id/steps", () => {
         "1",
         "Generate Thumbnail",
         "generate_thumbnail",
-        { format: "jpg", width: 1280 },
+        {
+          format: "jpg",
+          width: 1280,
+        },
+        {
+          maxAttempts: 3,
+          initialDelayMs: 1000,
+          backoffMultiplier: 2,
+          maxDelayMs: 10000,
+        },
         1,
       ],
     );

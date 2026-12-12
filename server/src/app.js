@@ -257,7 +257,7 @@ app.post("/api/workflows/:id/steps", async (req, res, next) => {
   }
 
   // 3. Extract validated values.
-  const { name, step_type, config, position } = validation.data;
+  const { name, step_type, config, retry_policy, position } = validation.data;
 
   try {
     // 4. Check whether the parent workflow exists.
@@ -280,16 +280,17 @@ app.post("/api/workflows/:id/steps", async (req, res, next) => {
     // 5. Insert the new workflow step.
     const result = await pool.query(
       `INSERT INTO workflow_steps (
-         workflow_id,
-         name,
-         step_type,
-         config,
-         position
-       )
-       VALUES ($1, $2, $3, $4, $5)
-       RETURNING id, workflow_id, name, step_type, config,
-                 position, created_at, updated_at`,
-      [req.params.id, name, step_type, config, position],
+     workflow_id,
+     name,
+     step_type,
+     config,
+     retry_policy,
+     position
+   )
+   VALUES ($1, $2, $3, $4, $5, $6)
+   RETURNING id, workflow_id, name, step_type, config,
+             retry_policy, position, created_at, updated_at`,
+      [req.params.id, name, step_type, config, retry_policy, position],
     );
 
     // 6. Return the created step.
@@ -356,7 +357,7 @@ app.get("/api/workflows/:id/steps", async (req, res, next) => {
 
     const result = await pool.query(
       `SELECT id, workflow_id, name, step_type, config,
-              position, created_at, updated_at
+       retry_policy, position, created_at, updated_at
        FROM workflow_steps
        WHERE workflow_id = $1
        ORDER BY position ASC`,
@@ -402,10 +403,10 @@ app.get("/api/workflows/:id/steps/:stepId", async (req, res, next) => {
 
     const result = await pool.query(
       `SELECT id, workflow_id, name, step_type, config,
-              position, created_at, updated_at
+       retry_policy, position, created_at, updated_at
        FROM workflow_steps
        WHERE id = $1
-         AND workflow_id = $2`,
+       AND workflow_id = $2`,
       [stepId, id],
     );
 
@@ -489,7 +490,7 @@ app.patch("/api/workflows/:id/steps/:stepId", async (req, res, next) => {
        WHERE id = $${values.length - 1}
          AND workflow_id = $${values.length}
        RETURNING id, workflow_id, name, step_type, config,
-                 position, created_at, updated_at`,
+          retry_policy, position, created_at, updated_at`,
       values,
     );
 
@@ -553,7 +554,7 @@ app.delete("/api/workflows/:id/steps/:stepId", async (req, res, next) => {
       `DELETE FROM workflow_steps
        WHERE id = $1 AND workflow_id = $2
        RETURNING id, workflow_id, name, step_type, config,
-                 position, created_at, updated_at`,
+          retry_policy, position, created_at, updated_at`,
       [stepId, id],
     );
 
@@ -635,6 +636,7 @@ app.post("/api/workflows/:id/executions", async (req, res, next) => {
      name,
      step_type,
      config,
+     retry_policy,
      position
    )
    SELECT
@@ -643,6 +645,7 @@ app.post("/api/workflows/:id/executions", async (req, res, next) => {
      ws.name,
      ws.step_type,
      ws.config,
+     ws.retry_policy,
      ws.position
    FROM workflow_steps ws
    WHERE ws.workflow_id = $2
