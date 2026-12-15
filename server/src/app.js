@@ -631,25 +631,46 @@ app.post("/api/workflows/:id/executions", async (req, res, next) => {
 
     await client.query(
       `INSERT INTO execution_steps (
-     execution_id,
-     workflow_step_id,
-     name,
-     step_type,
-     config,
-     retry_policy,
-     position
-   )
-   SELECT
-     $1,
-     ws.id,
-     ws.name,
-     ws.step_type,
-     ws.config,
-     ws.retry_policy,
-     ws.position
-   FROM workflow_steps ws
-   WHERE ws.workflow_id = $2
-   ORDER BY ws.position`,
+         execution_id,
+         workflow_step_id,
+         name,
+         step_type,
+         config,
+         retry_policy,
+         position
+       )
+       SELECT
+         $1,
+         ws.id,
+         ws.name,
+         ws.step_type,
+         ws.config,
+         ws.retry_policy,
+         ws.position
+       FROM workflow_steps ws
+       WHERE ws.workflow_id = $2
+       ORDER BY ws.position`,
+      [execution.id, execution.workflow_id],
+    );
+
+    await client.query(
+      `INSERT INTO execution_step_dependencies (
+         execution_id,
+         step_id,
+         depends_on_step_id
+       )
+       SELECT
+         $1,
+         dependent.id,
+         prerequisite.id
+       FROM workflow_step_dependencies wsd
+       JOIN execution_steps dependent
+         ON dependent.execution_id = $1
+         AND dependent.workflow_step_id = wsd.step_id
+       JOIN execution_steps prerequisite
+         ON prerequisite.execution_id = $1
+         AND prerequisite.workflow_step_id = wsd.depends_on_step_id
+       WHERE wsd.workflow_id = $2`,
       [execution.id, execution.workflow_id],
     );
 

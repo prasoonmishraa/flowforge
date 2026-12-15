@@ -204,6 +204,8 @@ describe("End-to-end workflow retry behavior", () => {
     expect(jobResult).toEqual({
       executionId,
       status: "completed",
+      completedSteps: 1,
+      skippedSteps: 0,
     });
 
     expect(transientAttempts).toBe(2);
@@ -247,7 +249,13 @@ describe("End-to-end workflow retry behavior", () => {
     expect(result).toMatchObject({
       executionId,
       status: "failed",
-      attempts: 3,
+      failedSteps: [
+        {
+          stepName: "Test Step",
+          attempts: 3,
+          error: "Permanent step failure",
+        },
+      ],
     });
 
     await waitForExecutionStatus(executionId, "failed");

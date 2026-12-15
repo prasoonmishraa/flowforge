@@ -14,7 +14,7 @@ registerStepHandler("integration-failure", async () => {
   throw new Error("Simulated integration step failure");
 });
 
-describe("Sequential execution step processing", () => {
+describe("DAG execution step processing", () => {
   let workflowId;
   let executionId;
 
@@ -86,7 +86,7 @@ describe("Sequential execution step processing", () => {
     await pool.end();
   });
 
-  it("processes steps sequentially and persists their results", async () => {
+  it("processes independent steps sequentially and persists their results", async () => {
     const controller = new AbortController();
 
     const summary = await processExecutionSteps(
@@ -99,6 +99,9 @@ describe("Sequential execution step processing", () => {
       executionId,
       totalSteps: 2,
       completedSteps: 2,
+      skippedSteps: 0,
+      failedSteps: [],
+      status: "completed",
     });
 
     const result = await pool.query(
@@ -146,7 +149,7 @@ describe("Sequential execution step processing", () => {
     }
   });
 
-  it("skips previously completed steps when processing again", async () => {
+  it("does not rerun previously completed steps when processing again", async () => {
     const controller = new AbortController();
 
     const summary = await processExecutionSteps(
@@ -159,6 +162,9 @@ describe("Sequential execution step processing", () => {
       executionId,
       totalSteps: 2,
       completedSteps: 2,
+      skippedSteps: 0,
+      failedSteps: [],
+      status: "completed",
     });
 
     const result = await pool.query(
@@ -183,7 +189,7 @@ describe("Sequential execution step processing", () => {
     ]);
   });
 
-  it("marks a failed step and leaves subsequent steps pending", async () => {
+  it("skips a dependent step when its prerequisite fails", async () => {
     const failureToken = "22222222-2222-4222-8222-222222222222";
 
     const executionResult = await pool.query(
@@ -207,16 +213,16 @@ describe("Sequential execution step processing", () => {
 
     await pool.query(
       `INSERT INTO execution_steps (
-        execution_id,
-        name,
-        step_type,
-        config,
-        position,
-        retry_policy
-      )
-      VALUES
-        ($1, $2, $3, $4, $5, $6),
-        ($1, $7, $8, $9, $10, $11)`,
+         execution_id,
+         name,
+         step_type,
+         config,
+         position,
+         retry_policy
+       )
+       VALUES
+         ($1, $2, $3, $4, $5, $6),
+         ($1, $7, $8, $9, $10, $11)`,
       [
         failureExecutionId,
         "Failing Step",
@@ -242,15 +248,50 @@ describe("Sequential execution step processing", () => {
       ],
     );
 
+    const stepResult = await pool.query(
+      `SELECT id, name
+       FROM execution_steps
+       WHERE execution_id = $1
+       ORDER BY position`,
+      [failureExecutionId],
+    );
+
+    const prerequisiteStep = stepResult.rows[0];
+    const dependentStep = stepResult.rows[1];
+
+    await pool.query(
+      `INSERT INTO execution_step_dependencies (
+         execution_id,
+         step_id,
+         depends_on_step_id
+       )
+       VALUES ($1, $2, $3)`,
+      [failureExecutionId, dependentStep.id, prerequisiteStep.id],
+    );
+
     const controller = new AbortController();
 
-    await expect(
-      processExecutionSteps(
-        failureExecutionId,
-        failureToken,
-        controller.signal,
-      ),
-    ).rejects.toThrow("Simulated integration step failure");
+    const summary = await processExecutionSteps(
+      failureExecutionId,
+      failureToken,
+      controller.signal,
+    );
+
+    expect(summary).toMatchObject({
+      executionId: failureExecutionId,
+      totalSteps: 2,
+      completedSteps: 0,
+      skippedSteps: 1,
+      status: "failed",
+    });
+
+    expect(summary.failedSteps).toHaveLength(1);
+    expect(summary.failedSteps[0]).toMatchObject({
+      stepId: prerequisiteStep.id,
+      stepName: "Failing Step",
+      attempts: 1,
+      error: "Simulated integration step failure",
+    });
 
     const result = await pool.query(
       `SELECT
@@ -278,10 +319,11 @@ describe("Sequential execution step processing", () => {
 
     expect(result.rows[1]).toMatchObject({
       name: "Step After Failure",
-      status: "pending",
+      status: "skipped",
       attempts: 0,
-      last_error: null,
-      finished_at: null,
+      last_error: "Skipped because a dependency did not complete",
     });
+
+    expect(result.rows[1].finished_at).not.toBeNull();
   });
 });

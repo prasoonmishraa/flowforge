@@ -65,8 +65,11 @@ describe("processExecution", () => {
 
     processExecutionSteps.mockResolvedValueOnce({
       executionId: "42",
+      status: "completed",
       totalSteps: 2,
       completedSteps: 2,
+      skippedSteps: 0,
+      failedSteps: [],
     });
 
     pool.query.mockResolvedValueOnce({
@@ -86,6 +89,8 @@ describe("processExecution", () => {
     expect(result).toEqual({
       executionId: "42",
       status: "completed",
+      completedSteps: 2,
+      skippedSteps: 0,
     });
 
     expect(claimExecution).toHaveBeenCalledWith("42");
@@ -120,8 +125,11 @@ describe("processExecution", () => {
 
     processExecutionSteps.mockResolvedValueOnce({
       executionId: "42",
+      status: "completed",
       totalSteps: 2,
       completedSteps: 2,
+      skippedSteps: 0,
+      failedSteps: [],
     });
 
     pool.query.mockResolvedValueOnce({
