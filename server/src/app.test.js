@@ -606,6 +606,7 @@ describe("POST /api/workflows/:id/steps", () => {
           initialDelayMs: 1000,
           backoffMultiplier: 2,
           maxDelayMs: 10000,
+          timeoutMs: 30000,
         },
         1,
       ],

@@ -1,11 +1,14 @@
 import pool from "../db.js";
 import { getStepHandler } from "./stepHandlers.js";
 import { calculateRetryDelay, waitForRetryDelay } from "./stepRetry.js";
+import { runStepWithTimeout } from "./runStepWithTimeout.js";
 import {
   assertAcyclicDependencies,
   getStepSchedulingDecision,
 } from "./stepScheduler.js";
 import "./registerDefaultStepHandlers.js";
+
+const DEFAULT_STEP_TIMEOUT_MS = 30000;
 
 function getErrorMessage(error) {
   return error instanceof Error ? error.message : String(error);
@@ -110,6 +113,7 @@ export async function processExecutionSteps(executionId, workerToken, signal) {
     const step = decision.nextStep;
     const handler = getStepHandler(step.step_type);
     const retryPolicy = step.retry_policy;
+    const timeoutMs = retryPolicy.timeoutMs ?? DEFAULT_STEP_TIMEOUT_MS;
     const idempotencyKey = `flowforge:execution:${executionId}:step:${step.id}`;
 
     let stepFailed = false;
@@ -153,14 +157,19 @@ export async function processExecutionSteps(executionId, workerToken, signal) {
       let result;
 
       try {
-        result = await handler({
-          config: step.config,
+        result = await runStepWithTimeout(
+          (stepSignal) =>
+            handler({
+              config: step.config,
+              signal: stepSignal,
+              idempotencyKey,
+              executionId,
+              stepExecutionId: step.id,
+              attempt,
+            }),
+          timeoutMs,
           signal,
-          idempotencyKey,
-          executionId,
-          stepExecutionId: step.id,
-          attempt,
-        });
+        );
       } catch (error) {
         if (signal.aborted) {
           throw signal.reason ?? error;

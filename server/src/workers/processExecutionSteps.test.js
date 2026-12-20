@@ -578,4 +578,98 @@ describe("processExecutionSteps", () => {
 
     expect(state.every((step) => step.status === "pending")).toBe(true);
   });
+  it("retries a timed-out step and completes when a later attempt succeeds", async () => {
+    const timeoutHandler = vi
+      .fn()
+      .mockImplementationOnce(
+        ({ signal }) =>
+          new Promise((resolve, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), {
+              once: true,
+            });
+          }),
+      )
+      .mockResolvedValueOnce({ success: true });
+
+    registerStepHandler("timeout-retry-test", timeoutHandler);
+
+    const { state } = createHarness({
+      steps: [
+        createStep({
+          id: "102",
+          step_type: "timeout-retry-test",
+          retry_policy: {
+            ...defaultRetryPolicy,
+            maxAttempts: 2,
+            initialDelayMs: 0,
+            timeoutMs: 20,
+          },
+        }),
+      ],
+    });
+
+    const controller = new AbortController();
+
+    const result = await processExecutionSteps(
+      "42",
+      "worker-token",
+      controller.signal,
+    );
+
+    expect(timeoutHandler).toHaveBeenCalledTimes(2);
+    expect(timeoutHandler.mock.calls.map(([args]) => args.attempt)).toEqual([
+      1, 2,
+    ]);
+
+    expect(timeoutHandler.mock.calls[0][0].signal.aborted).toBe(true);
+    expect(state[0].attempts).toBe(2);
+    expect(state[0].status).toBe("completed");
+    expect(result.status).toBe("completed");
+  });
+  it("marks a step failed when its timeout exhausts the retry limit", async () => {
+    const timeoutHandler = vi.fn(
+      ({ signal }) =>
+        new Promise((resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), {
+            once: true,
+          });
+        }),
+    );
+
+    registerStepHandler("timeout-exhaustion-test", timeoutHandler);
+
+    const { state } = createHarness({
+      steps: [
+        createStep({
+          id: "103",
+          step_type: "timeout-exhaustion-test",
+          retry_policy: {
+            ...defaultRetryPolicy,
+            maxAttempts: 1,
+            initialDelayMs: 0,
+            timeoutMs: 20,
+          },
+        }),
+      ],
+    });
+
+    const controller = new AbortController();
+
+    const result = await processExecutionSteps(
+      "42",
+      "worker-token",
+      controller.signal,
+    );
+
+    expect(timeoutHandler).toHaveBeenCalledOnce();
+    expect(timeoutHandler.mock.calls[0][0].signal.aborted).toBe(true);
+
+    expect(state[0].attempts).toBe(1);
+    expect(state[0].status).toBe("failed");
+    expect(state[0].last_error).toContain("timed out");
+
+    expect(result.status).toBe("failed");
+    expect(result.failedSteps).toHaveLength(1);
+    expect(result.failedSteps[0].stepId).toBe("103");
+  });
 });

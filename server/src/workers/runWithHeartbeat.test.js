@@ -78,4 +78,39 @@ describe("runWithHeartbeat", () => {
     expect(result).toBe("completed");
     expect(renewExecutionLease).not.toHaveBeenCalled();
   });
+  it("does not schedule another heartbeat when an in-flight renewal finishes after the task", async () => {
+    let resolveRenewal;
+    let resolveTask;
+
+    renewExecutionLease.mockReturnValueOnce(
+      new Promise((resolve) => {
+        resolveRenewal = resolve;
+      }),
+    );
+
+    const task = () =>
+      new Promise((resolve) => {
+        resolveTask = resolve;
+      });
+
+    const processing = runWithHeartbeat("42", "worker-token", task);
+
+    // Start a heartbeat renewal, but leave it unresolved.
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(renewExecutionLease).toHaveBeenCalledOnce();
+
+    // Finish the task while renewal is still pending.
+    resolveTask("completed");
+    await expect(processing).resolves.toBe("completed");
+
+    // Complete the late renewal.
+    resolveRenewal({ id: "42" });
+    await vi.advanceTimersByTimeAsync(0);
+
+    // No subsequent heartbeat should be scheduled.
+    await vi.advanceTimersByTimeAsync(20_000);
+
+    expect(renewExecutionLease).toHaveBeenCalledOnce();
+  });
 });
