@@ -12,13 +12,14 @@ import {
   updateWorkflowStepSchema,
 } from "./validators/workflowStepValidator.js";
 import { isValidWorkflowId } from "./utils/validateWorkflowId.js";
-import { updateExecutionStatusSchema } from "./validators/executionValidator.js";
 import { getOutboxStats } from "./services/getOutboxStats.js";
 import { randomUUID } from "node:crypto";
 import pinoHttp from "pino-http";
 import logger from "./logger.js";
 import { checkDependencyHealth } from "./services/checkDependencyHealth.js";
 import { getExecutionStats } from "./services/getExecutionStats.js";
+import authRoutes from "./routes/authRoutes.js";
+import { authenticate } from "./middleware/authenticate.js";
 
 const app = express();
 
@@ -36,11 +37,14 @@ app.use(
     genReqId: () => randomUUID(),
   }),
 );
+app.use("/api/auth", authRoutes);
 
 app.use((req, res, next) => {
   res.setHeader("X-Request-Id", req.id);
   next();
 });
+
+app.use("/api/workflows", authenticate);
 
 // Health-check endpoint
 app.get("/api/health", (req, res) => {
@@ -89,7 +93,9 @@ app.get("/api/workflows", async (req, res, next) => {
     const result = await pool.query(
       `SELECT id, name, description, is_active, created_at
        FROM workflows
+       WHERE user_id = $1
        ORDER BY created_at DESC`,
+      [req.user.id],
     );
 
     res.status(200).json({
@@ -113,8 +119,9 @@ app.get("/api/workflows/:id", async (req, res, next) => {
     const result = await pool.query(
       `SELECT id, name, description, is_active, created_at
        FROM workflows
-       WHERE id = $1`,
-      [req.params.id],
+       WHERE id = $1
+       AND user_id = $2`,
+      [req.params.id, req.user.id],
     );
 
     if (result.rows.length === 0) {
@@ -154,10 +161,10 @@ app.post("/api/workflows", async (req, res, next) => {
 
   try {
     const result = await pool.query(
-      `INSERT INTO workflows (name, description)
-       VALUES ($1, $2)
-       RETURNING id, name, description, is_active, created_at`,
-      [name, description ?? null],
+      `INSERT INTO workflows (name, description, user_id)
+   VALUES ($1, $2, $3)
+   RETURNING id, name, description, is_active, created_at`,
+      [name, description ?? null, req.user.id],
     );
 
     return res.status(201).json({
@@ -201,14 +208,15 @@ app.patch("/api/workflows/:id", async (req, res, next) => {
     updates.push(`${field} = $${values.length}`);
   }
 
-  values.push(req.params.id);
+  values.push(req.params.id, req.user.id);
 
   try {
     const result = await pool.query(
       `UPDATE workflows
-       SET ${updates.join(", ")}
-       WHERE id = $${values.length}
-       RETURNING id, name, description, is_active, created_at`,
+   SET ${updates.join(", ")}
+   WHERE id = $${values.length - 1}
+     AND user_id = $${values.length}
+   RETURNING id, name, description, is_active, created_at`,
       values,
     );
 
@@ -264,8 +272,9 @@ app.post("/api/workflows/:id/steps", async (req, res, next) => {
     const workflowResult = await pool.query(
       `SELECT id
        FROM workflows
-       WHERE id = $1`,
-      [req.params.id],
+       WHERE id = $1
+       AND user_id = $2`,
+      [req.params.id, req.user.id],
     );
 
     if (workflowResult.rows.length === 0) {
@@ -341,9 +350,10 @@ app.get("/api/workflows/:id/steps", async (req, res, next) => {
   try {
     const workflowResult = await pool.query(
       `SELECT id
-       FROM workflows
-       WHERE id = $1`,
-      [id],
+ FROM workflows
+ WHERE id = $1
+   AND user_id = $2`,
+      [id, req.user.id],
     );
 
     if (workflowResult.rows.length === 0) {
@@ -387,9 +397,10 @@ app.get("/api/workflows/:id/steps/:stepId", async (req, res, next) => {
   try {
     const workflowResult = await pool.query(
       `SELECT id
-       FROM workflows
-       WHERE id = $1`,
-      [id],
+ FROM workflows
+ WHERE id = $1
+   AND user_id = $2`,
+      [id, req.user.id],
     );
 
     if (workflowResult.rows.length === 0) {
@@ -470,9 +481,10 @@ app.patch("/api/workflows/:id/steps/:stepId", async (req, res, next) => {
   try {
     const workflowResult = await pool.query(
       `SELECT id
-       FROM workflows
-       WHERE id = $1`,
-      [id],
+ FROM workflows
+ WHERE id = $1
+   AND user_id = $2`,
+      [id, req.user.id],
     );
 
     if (workflowResult.rows.length === 0) {
@@ -537,8 +549,11 @@ app.delete("/api/workflows/:id/steps/:stepId", async (req, res, next) => {
 
   try {
     const workflowResult = await pool.query(
-      `SELECT id FROM workflows WHERE id = $1`,
-      [id],
+      `SELECT id
+   FROM workflows
+   WHERE id = $1
+     AND user_id = $2`,
+      [id, req.user.id],
     );
 
     if (workflowResult.rows.length === 0) {
@@ -593,10 +608,11 @@ app.post("/api/workflows/:id/executions", async (req, res, next) => {
 
     const workflowResult = await client.query(
       `SELECT id, is_active
-       FROM workflows
-       WHERE id = $1
-       FOR UPDATE`,
-      [req.params.id],
+   FROM workflows
+   WHERE id = $1
+     AND user_id = $2
+   FOR UPDATE`,
+      [req.params.id, req.user.id],
     );
 
     if (workflowResult.rows.length === 0) {
@@ -730,8 +746,11 @@ app.get("/api/workflows/:id/executions", async (req, res, next) => {
     client = await pool.connect();
 
     const workflowResult = await client.query(
-      "SELECT id FROM workflows WHERE id = $1",
-      [id],
+      `SELECT id
+   FROM workflows
+   WHERE id = $1
+     AND user_id = $2`,
+      [id, req.user.id],
     );
 
     if (workflowResult.rows.length === 0) {
@@ -758,87 +777,6 @@ app.get("/api/workflows/:id/executions", async (req, res, next) => {
     return next(error);
   } finally {
     client?.release();
-  }
-});
-
-app.patch("/api/executions/:id/status", async (req, res, next) => {
-  const { id } = req.params;
-
-  if (!isValidWorkflowId(id)) {
-    return res.status(400).json({
-      error: {
-        code: "INVALID_EXECUTION_ID",
-        message: "Execution ID must be a positive integer",
-      },
-    });
-  }
-
-  const validation = updateExecutionStatusSchema.safeParse(req.body);
-
-  if (!validation.success) {
-    return res.status(400).json({
-      error: {
-        code: "VALIDATION_ERROR",
-        message: "Invalid execution status",
-        details: validation.error.issues.map((issue) => ({
-          field: issue.path.join("."),
-          message: issue.message,
-        })),
-      },
-    });
-  }
-
-  const { status } = validation.data;
-
-  try {
-    const result = await pool.query(
-      `UPDATE executions
-       SET status = $1,
-           started_at = CASE
-             WHEN $1 = 'running' THEN NOW()
-             ELSE started_at
-           END,
-           finished_at = CASE
-             WHEN $1 IN ('completed', 'failed') THEN NOW()
-             ELSE finished_at
-           END
-       WHERE id = $2
-         AND (
-           (status = 'pending' AND $1 = 'running')
-           OR (status = 'running' AND $1 IN ('completed', 'failed'))
-         )
-       RETURNING id, workflow_id, status, started_at, finished_at, created_at`,
-      [status, id],
-    );
-
-    if (result.rows.length === 0) {
-      const executionResult = await pool.query(
-        "SELECT id, status FROM executions WHERE id = $1",
-        [id],
-      );
-
-      if (executionResult.rows.length === 0) {
-        return res.status(404).json({
-          error: {
-            code: "EXECUTION_NOT_FOUND",
-            message: "Execution not found",
-          },
-        });
-      }
-
-      return res.status(409).json({
-        error: {
-          code: "INVALID_STATUS_TRANSITION",
-          message: `Cannot transition from ${executionResult.rows[0].status} to ${status}`,
-        },
-      });
-    }
-
-    return res.status(200).json({
-      execution: result.rows[0],
-    });
-  } catch (error) {
-    return next(error);
   }
 });
 

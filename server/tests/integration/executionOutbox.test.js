@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
+import { randomUUID } from "node:crypto";
 
 import pool from "../../src/db.js";
 import app from "../../src/app.js";
+import { createTestAccessToken } from "../helpers/authToken.js";
 
 if (process.env.DB_NAME !== "flowforge_test") {
   throw new Error(
@@ -13,13 +15,30 @@ if (process.env.DB_NAME !== "flowforge_test") {
 describe("Execution creation with transactional outbox", () => {
   let workflowId;
   let workflowSteps;
+  let accessToken;
+  let testUserId;
 
   beforeAll(async () => {
-    const result = await pool.query(
-      `INSERT INTO workflows (name)
-       VALUES ($1)
+    const testEmail = `execution-outbox-${randomUUID()}@flowforge.local`;
+
+    const userResult = await pool.query(
+      `INSERT INTO users (email, password_hash)
+       VALUES ($1, $2)
        RETURNING id`,
-      ["Outbox Integration Test Workflow"],
+      [testEmail, "test-only-password-hash"],
+    );
+
+    testUserId = userResult.rows[0].id;
+
+    accessToken = await createTestAccessToken({
+      userId: String(testUserId),
+    });
+
+    const result = await pool.query(
+      `INSERT INTO workflows (name, user_id)
+       VALUES ($1, $2)
+       RETURNING id`,
+      ["Outbox Integration Test Workflow", testUserId],
     );
 
     workflowId = result.rows[0].id;
@@ -69,13 +88,17 @@ describe("Execution creation with transactional outbox", () => {
       await pool.query("DELETE FROM workflows WHERE id = $1", [workflowId]);
     }
 
+    if (testUserId !== undefined) {
+      await pool.query("DELETE FROM users WHERE id = $1", [testUserId]);
+    }
+
     await pool.end();
   });
 
   it("creates an execution, snapshots its steps, and creates its outbox event", async () => {
-    const response = await request(app).post(
-      `/api/workflows/${workflowId}/executions`,
-    );
+    const response = await request(app)
+      .post(`/api/workflows/${workflowId}/executions`)
+      .set("Authorization", `Bearer ${accessToken}`);
 
     expect(response.status).toBe(201);
 
@@ -145,11 +168,12 @@ describe("Execution creation with transactional outbox", () => {
         attempts: 0,
       },
     ]);
+
     await pool.query(
       `UPDATE workflow_steps
-   SET name = $1,
-       config = $2
-   WHERE id = $3`,
+       SET name = $1,
+           config = $2
+       WHERE id = $3`,
       [
         "Updated Compression Step",
         JSON.stringify({ quality: "low" }),
@@ -159,9 +183,9 @@ describe("Execution creation with transactional outbox", () => {
 
     const unchangedSnapshot = await pool.query(
       `SELECT name, config
-   FROM execution_steps
-   WHERE execution_id = $1
-     AND workflow_step_id = $2`,
+       FROM execution_steps
+       WHERE execution_id = $1
+         AND workflow_step_id = $2`,
       [executionId, workflowSteps[0].id],
     );
 

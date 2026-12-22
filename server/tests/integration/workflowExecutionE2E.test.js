@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-
 import request from "supertest";
+import { randomUUID } from "node:crypto";
 import { QueueEvents, Worker } from "bullmq";
 import IORedis from "ioredis";
 
+import { createTestAccessToken } from "../helpers/authToken.js";
 import pool from "../../src/db.js";
 import app from "../../src/app.js";
 import executionQueue from "../../src/queues/executionQueue.js";
@@ -20,18 +21,34 @@ describe("End-to-end DAG workflow execution", () => {
   let workflowId;
   let executionId;
   let jobId;
-
   let worker;
   let workerConnection;
   let queueEvents;
   let queueEventsConnection;
+  let accessToken;
+  let testUserId;
 
   beforeAll(async () => {
-    const workflowResult = await pool.query(
-      `INSERT INTO workflows (name)
-       VALUES ($1)
+    const testEmail = `workflow-dag-e2e-${randomUUID()}@flowforge.local`;
+
+    const userResult = await pool.query(
+      `INSERT INTO users (email, password_hash)
+       VALUES ($1, $2)
        RETURNING id`,
-      ["End-to-End DAG Integration Workflow"],
+      [testEmail, "test-only-password-hash"],
+    );
+
+    testUserId = userResult.rows[0].id;
+
+    accessToken = await createTestAccessToken({
+      userId: String(testUserId),
+    });
+
+    const workflowResult = await pool.query(
+      `INSERT INTO workflows (name, user_id)
+       VALUES ($1, $2)
+       RETURNING id`,
+      ["End-to-End DAG Integration Workflow", testUserId],
     );
 
     workflowId = workflowResult.rows[0].id;
@@ -166,13 +183,17 @@ describe("End-to-end DAG workflow execution", () => {
       await pool.query("DELETE FROM workflows WHERE id = $1", [workflowId]);
     }
 
+    if (testUserId !== undefined) {
+      await pool.query("DELETE FROM users WHERE id = $1", [testUserId]);
+    }
+
     await pool.end();
   });
 
   it("snapshots, publishes, and completes a branching DAG execution", async () => {
-    const response = await request(app).post(
-      `/api/workflows/${workflowId}/executions`,
-    );
+    const response = await request(app)
+      .post(`/api/workflows/${workflowId}/executions`)
+      .set("Authorization", `Bearer ${accessToken}`);
 
     expect(response.status).toBe(201);
 

@@ -1,9 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-
 import request from "supertest";
+import { randomUUID } from "node:crypto";
 import { QueueEvents, Worker } from "bullmq";
 import IORedis from "ioredis";
 
+import { createTestAccessToken } from "../helpers/authToken.js";
 import pool from "../../src/db.js";
 import app from "../../src/app.js";
 import executionQueue from "../../src/queues/executionQueue.js";
@@ -41,12 +42,29 @@ describe("End-to-end workflow retry behavior", () => {
   let workerConnection;
   let queueEvents;
   let queueEventsConnection;
+  let accessToken;
+  let testUserId;
 
   const createdWorkflows = [];
   const createdExecutions = [];
   const createdJobIds = [];
 
   beforeAll(async () => {
+    const testEmail = `workflow-retry-${randomUUID()}@flowforge.local`;
+
+    const userResult = await pool.query(
+      `INSERT INTO users (email, password_hash)
+       VALUES ($1, $2)
+       RETURNING id`,
+      [testEmail, "test-only-password-hash"],
+    );
+
+    testUserId = userResult.rows[0].id;
+
+    accessToken = await createTestAccessToken({
+      userId: String(testUserId),
+    });
+
     workerConnection = new IORedis({
       host: process.env.REDIS_HOST,
       port: Number(process.env.REDIS_PORT),
@@ -110,15 +128,19 @@ describe("End-to-end workflow retry behavior", () => {
       await pool.query("DELETE FROM workflows WHERE id = $1", [workflowId]);
     }
 
+    if (testUserId !== undefined) {
+      await pool.query("DELETE FROM users WHERE id = $1", [testUserId]);
+    }
+
     await pool.end();
   });
 
   async function createWorkflowWithStep(name, stepType) {
     const workflowResult = await pool.query(
-      `INSERT INTO workflows (name)
-       VALUES ($1)
+      `INSERT INTO workflows (name, user_id)
+       VALUES ($1, $2)
        RETURNING id`,
-      [name],
+      [name, testUserId],
     );
 
     const workflowId = workflowResult.rows[0].id;
@@ -140,9 +162,9 @@ describe("End-to-end workflow retry behavior", () => {
   }
 
   async function createAndPublishExecution(workflowId) {
-    const response = await request(app).post(
-      `/api/workflows/${workflowId}/executions`,
-    );
+    const response = await request(app)
+      .post(`/api/workflows/${workflowId}/executions`)
+      .set("Authorization", `Bearer ${accessToken}`);
 
     expect(response.status).toBe(201);
 

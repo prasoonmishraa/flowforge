@@ -1,8 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import request from "supertest";
+import { randomUUID } from "node:crypto";
 
 import pool from "../../src/db.js";
 import app from "../../src/app.js";
+import { createTestAccessToken } from "../helpers/authToken.js";
 
 if (process.env.DB_NAME !== "flowforge_test") {
   throw new Error(
@@ -12,13 +14,30 @@ if (process.env.DB_NAME !== "flowforge_test") {
 
 describe("Workflow step creation", () => {
   let workflowId;
+  let accessToken;
+  let testUserId;
 
   beforeAll(async () => {
-    const result = await pool.query(
-      `INSERT INTO workflows (name)
-       VALUES ($1)
+    const testEmail = `workflow-steps-${randomUUID()}@flowforge.local`;
+
+    const userResult = await pool.query(
+      `INSERT INTO users (email, password_hash)
+       VALUES ($1, $2)
        RETURNING id`,
-      ["Workflow Steps Integration Test"],
+      [testEmail, "test-only-password-hash"],
+    );
+
+    testUserId = userResult.rows[0].id;
+
+    accessToken = await createTestAccessToken({
+      userId: String(testUserId),
+    });
+
+    const result = await pool.query(
+      `INSERT INTO workflows (name, user_id)
+       VALUES ($1, $2)
+       RETURNING id`,
+      ["Workflow Steps Integration Test", testUserId],
     );
 
     workflowId = result.rows[0].id;
@@ -29,12 +48,17 @@ describe("Workflow step creation", () => {
       await pool.query("DELETE FROM workflows WHERE id = $1", [workflowId]);
     }
 
+    if (testUserId !== undefined) {
+      await pool.query("DELETE FROM users WHERE id = $1", [testUserId]);
+    }
+
     await pool.end();
   });
 
   it("creates a workflow step and persists it in PostgreSQL", async () => {
     const response = await request(app)
       .post(`/api/workflows/${workflowId}/steps`)
+      .set("Authorization", `Bearer ${accessToken}`)
       .send({
         name: "Generate Thumbnail",
         step_type: "generate_thumbnail",
@@ -76,6 +100,7 @@ describe("Workflow step creation", () => {
   it("rejects a duplicate position in the same workflow", async () => {
     const response = await request(app)
       .post(`/api/workflows/${workflowId}/steps`)
+      .set("Authorization", `Bearer ${accessToken}`)
       .send({
         name: "Another Thumbnail Step",
         step_type: "generate_thumbnail",
@@ -89,6 +114,7 @@ describe("Workflow step creation", () => {
   it("returns 404 when the workflow does not exist", async () => {
     const response = await request(app)
       .post("/api/workflows/999999999/steps")
+      .set("Authorization", `Bearer ${accessToken}`)
       .send({
         name: "Generate Thumbnail",
         step_type: "generate_thumbnail",
@@ -98,28 +124,29 @@ describe("Workflow step creation", () => {
     expect(response.status).toBe(404);
     expect(response.body.error.code).toBe("WORKFLOW_NOT_FOUND");
   });
+
   it("deletes a step and cascades its dependency records", async () => {
     const firstStep = await pool.query(
       `INSERT INTO workflow_steps
        (workflow_id, name, step_type, position)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id`,
+       VALUES ($1, $2, $3, $4)
+       RETURNING id`,
       [workflowId, "Upload Video", "upload", 101],
     );
 
     const secondStep = await pool.query(
       `INSERT INTO workflow_steps
        (workflow_id, name, step_type, position)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id`,
+       VALUES ($1, $2, $3, $4)
+       RETURNING id`,
       [workflowId, "Compress Video", "compression", 102],
     );
 
     const thirdStep = await pool.query(
       `INSERT INTO workflow_steps
        (workflow_id, name, step_type, position)
-     VALUES ($1, $2, $3, $4)
-     RETURNING id`,
+       VALUES ($1, $2, $3, $4)
+       RETURNING id`,
       [workflowId, "Generate Thumbnail", "thumbnail", 103],
     );
 
@@ -130,27 +157,27 @@ describe("Workflow step creation", () => {
     await pool.query(
       `INSERT INTO workflow_step_dependencies
        (workflow_id, step_id, depends_on_step_id)
-     VALUES
-       ($1, $2, $3),
-       ($1, $4, $2)`,
+       VALUES
+         ($1, $2, $3),
+         ($1, $4, $2)`,
       [workflowId, secondStepId, firstStepId, thirdStepId],
     );
 
-    const response = await request(app).delete(
-      `/api/workflows/${workflowId}/steps/${secondStepId}`,
-    );
+    const response = await request(app)
+      .delete(`/api/workflows/${workflowId}/steps/${secondStepId}`)
+      .set("Authorization", `Bearer ${accessToken}`);
 
     expect(response.status).toBe(200);
     expect(response.body.step.id).toBe(secondStepId);
 
     const dependencyResult = await pool.query(
       `SELECT COUNT(*) AS count
-     FROM workflow_step_dependencies
-     WHERE workflow_id = $1
-       AND (
-         step_id = $2
-         OR depends_on_step_id = $2
-       )`,
+       FROM workflow_step_dependencies
+       WHERE workflow_id = $1
+         AND (
+           step_id = $2
+           OR depends_on_step_id = $2
+         )`,
       [workflowId, secondStepId],
     );
 
@@ -158,8 +185,8 @@ describe("Workflow step creation", () => {
 
     const stepResult = await pool.query(
       `SELECT id
-     FROM workflow_steps
-     WHERE id = $1 AND workflow_id = $2`,
+       FROM workflow_steps
+       WHERE id = $1 AND workflow_id = $2`,
       [secondStepId, workflowId],
     );
 
