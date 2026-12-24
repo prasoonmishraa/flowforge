@@ -4,7 +4,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: flowforge
-      POSTGRES_PASSWORD: flowforge_dev_password
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in the root .env file}
       POSTGRES_DB: flowforge
     volumes:
       - postgres_data:/var/lib/postgresql
@@ -41,10 +41,11 @@ services:
       DB_PORT: 5432
       DB_NAME: flowforge
       DB_USER: flowforge
-      DB_PASSWORD: flowforge_dev_password
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in the root .env file}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       LOG_LEVEL: info
+      CORS_ORIGINS: ${CORS_ORIGINS:-}
     ports:
       - "3000:3000"
     depends_on:
@@ -67,7 +68,7 @@ services:
       DB_PORT: 5432
       DB_NAME: flowforge
       DB_USER: flowforge
-      DB_PASSWORD: flowforge_dev_password
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in the root .env file}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       LOG_LEVEL: info
@@ -92,7 +93,7 @@ services:
       DB_PORT: 5432
       DB_NAME: flowforge
       DB_USER: flowforge
-      DB_PASSWORD: flowforge_dev_password
+      DB_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set in the root .env file}
       REDIS_HOST: redis
       REDIS_PORT: 6379
       LOG_LEVEL: info

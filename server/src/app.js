@@ -20,12 +20,13 @@ import { checkDependencyHealth } from "./services/checkDependencyHealth.js";
 import { getExecutionStats } from "./services/getExecutionStats.js";
 import authRoutes from "./routes/authRoutes.js";
 import { authenticate } from "./middleware/authenticate.js";
+import { createCorsOptions } from "./middleware/corsOptions.js";
 
 const app = express();
 
 app.use(helmet());
 
-app.use(cors());
+app.use(cors(createCorsOptions()));
 
 app.use(express.json());
 
