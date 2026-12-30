@@ -36,7 +36,7 @@ function validatePasswordLength(password) {
   }
 }
 
-async function createAccessToken(user) {
+export async function createAccessToken(user) {
   return new SignJWT({ email: user.email })
     .setProtectedHeader({ alg: "HS256" })
     .setSubject(String(user.id))

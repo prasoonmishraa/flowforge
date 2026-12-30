@@ -1,4 +1,10 @@
-const API_BASE_URL = import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, "");
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "/api").replace(
+  /\/+$/,
+  "",
+);
+
+let recoverAccessToken = null;
+let getSessionVersion = () => 0;
 
 export class ApiError extends Error {
   constructor(message, status, code) {
@@ -9,14 +15,12 @@ export class ApiError extends Error {
   }
 }
 
-export async function apiRequest(
-  path,
-  { method = "GET", body, token, signal } = {},
-) {
-  if (!API_BASE_URL) {
-    throw new Error("API base URL is not configured");
-  }
+export function configureAuthRecovery(recover, getVersion) {
+  recoverAccessToken = recover;
+  getSessionVersion = getVersion;
+}
 
+async function requestOnce(path, { method = "GET", body, token, signal } = {}) {
   const headers = {
     Accept: "application/json",
   };
@@ -29,9 +33,14 @@ export async function apiRequest(
     headers.Authorization = `Bearer ${token}`;
   }
 
+  if (path.startsWith("/auth/")) {
+    headers["X-FlowForge-Session"] = "1";
+  }
+
   const response = await fetch(`${API_BASE_URL}${path}`, {
     method,
     headers,
+    credentials: "same-origin",
     body: body === undefined ? undefined : JSON.stringify(body),
     signal,
   });
@@ -47,4 +56,40 @@ export async function apiRequest(
   }
 
   return data;
+}
+
+export async function apiRequest(path, options = {}) {
+  const sessionVersion = getSessionVersion();
+
+  try {
+    return await requestOnce(path, options);
+  } catch (error) {
+    if (
+      error.status !== 401 ||
+      !options.token ||
+      !recoverAccessToken ||
+      path.startsWith("/auth/")
+    ) {
+      throw error;
+    }
+
+    if (getSessionVersion() !== sessionVersion) {
+      throw new DOMException("Session changed", "AbortError");
+    }
+
+    const newToken = await recoverAccessToken(options.token);
+
+    if (getSessionVersion() !== sessionVersion && newToken) {
+      throw new DOMException("Session changed", "AbortError");
+    }
+
+    if (!newToken) {
+      throw error;
+    }
+
+    return requestOnce(path, {
+      ...options,
+      token: newToken,
+    });
+  }
 }

@@ -1,0 +1,24 @@
+@import "@fontsource/newsreader/400.css";
+@import "@fontsource/newsreader/400-italic.css";
+@import "@fontsource/source-sans-3/400.css";
+@import "@fontsource/source-sans-3/600.css";
+
+:root {
+  --ff-paper: #f5eee6;
+  --ff-surface: #fdf9f4;
+  --ff-stone: #dccdc3;
+  --ff-mauve: #b6a1b8;
+  --ff-rose: #a77985;
+  --ff-burgundy: #693b4a;
+  --ff-burgundy-dark: #492632;
+  --ff-ink: #30272b;
+  --ff-muted: #756963;
+  --ff-border: #ded2c8;
+
+  --ff-success: #526a54;
+  --ff-warning: #956b36;
+  --ff-error: #a04d50;
+
+  --ff-font-heading: "Newsreader", Georgia, serif;
+  --ff-font-body: "Source Sans 3", Arial, sans-serif;
+}

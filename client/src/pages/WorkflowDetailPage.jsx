@@ -1,35 +1,236 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
-import { apiRequest } from "../api/apiClient";
-import { useAuth } from "../auth/authContext";
 
-const stepConfigurations = {
-  compress: { quality: "high", format: "mp4" },
-  thumbnail: { width: 1280, height: 720 },
+import { useAuth } from "../auth/authContext.js";
+import { apiRequest } from "../api/apiClient.js";
+
+import "../styles/workflowDetail.css";
+
+const STEP_TYPES = {
+  compress: {
+    label: "Video compression",
+    config: { quality: "high", format: "mp4" },
+  },
+  thumbnail: {
+    label: "Thumbnail generation",
+    config: { width: 1280, height: 720 },
+  },
 };
+
+function formatDate(value) {
+  return value ? new Date(value).toLocaleString("en-IN") : "Not yet";
+}
+
+function Status({ status }) {
+  return (
+    <span className={`ff-execution-status status-${status}`}>{status}</span>
+  );
+}
+
+function StepEditor({ step, nextPosition, onSave, onCancel, busy }) {
+  const [name, setName] = useState(step?.name || "");
+
+  const [stepType, setStepType] = useState(step?.step_type || "compress");
+
+  const [position, setPosition] = useState(step?.position || nextPosition);
+
+  const [config, setConfig] = useState(
+    JSON.stringify(step?.config ?? STEP_TYPES.compress.config, null, 2),
+  );
+
+  const [retryPolicy, setRetryPolicy] = useState(
+    step?.retry_policy ? JSON.stringify(step.retry_policy, null, 2) : "",
+  );
+
+  const [error, setError] = useState("");
+
+  function changeStepType(value) {
+    setStepType(value);
+
+    if (STEP_TYPES[value]) {
+      setConfig(JSON.stringify(STEP_TYPES[value].config, null, 2));
+    }
+  }
+
+  async function handleSubmit(event) {
+    event.preventDefault();
+
+    setError("");
+
+    try {
+      const parsedConfig = JSON.parse(config);
+
+      if (
+        !parsedConfig ||
+        typeof parsedConfig !== "object" ||
+        Array.isArray(parsedConfig)
+      ) {
+        throw new Error("Configuration must be a JSON object.");
+      }
+
+      const payload = {
+        name: name.trim(),
+        step_type: stepType,
+        position: Number(position),
+        config: parsedConfig,
+      };
+
+      if (!payload.name) {
+        throw new Error("Step name is required.");
+      }
+
+      if (retryPolicy.trim()) {
+        const parsedPolicy = JSON.parse(retryPolicy);
+
+        if (
+          !parsedPolicy ||
+          typeof parsedPolicy !== "object" ||
+          Array.isArray(parsedPolicy)
+        ) {
+          throw new Error("Retry policy must be a JSON object.");
+        }
+
+        payload.retry_policy = parsedPolicy;
+      }
+
+      await onSave(payload);
+    } catch (error) {
+      setError(error.message);
+    }
+  }
+
+  return (
+    <section className="ff-step-editor">
+      <h3>{step ? "Edit workflow step" : "Add workflow step"}</h3>
+
+      <form onSubmit={handleSubmit}>
+        <div className="ff-detail-field">
+          <label htmlFor="step-name">Step name</label>
+
+          <input
+            id="step-name"
+            value={name}
+            onChange={(event) => setName(event.target.value)}
+            placeholder="e.g. Compress Video"
+            required
+          />
+        </div>
+
+        <div className="ff-detail-form-grid">
+          <div className="ff-detail-field">
+            <label htmlFor="step-type">Step type</label>
+
+            <select
+              id="step-type"
+              value={stepType}
+              onChange={(event) => changeStepType(event.target.value)}
+            >
+              {Object.entries(STEP_TYPES).map(([key, value]) => (
+                <option key={key} value={key}>
+                  {value.label}
+                </option>
+              ))}
+
+              {!STEP_TYPES[stepType] && (
+                <option value={stepType}>{stepType}</option>
+              )}
+            </select>
+          </div>
+
+          <div className="ff-detail-field">
+            <label htmlFor="step-position">Position</label>
+
+            <input
+              id="step-position"
+              type="number"
+              min="1"
+              step="1"
+              value={position}
+              onChange={(event) => setPosition(event.target.value)}
+              required
+            />
+          </div>
+        </div>
+
+        <div className="ff-detail-field">
+          <label htmlFor="step-config">Configuration</label>
+
+          <textarea
+            id="step-config"
+            className="ff-json-editor"
+            value={config}
+            onChange={(event) => setConfig(event.target.value)}
+            rows={6}
+            spellCheck={false}
+          />
+        </div>
+
+        <details className="ff-advanced-settings">
+          <summary>Advanced retry settings</summary>
+
+          <div className="ff-detail-field">
+            <label htmlFor="retry-policy">Retry policy (JSON)</label>
+
+            <textarea
+              id="retry-policy"
+              className="ff-json-editor"
+              value={retryPolicy}
+              onChange={(event) => setRetryPolicy(event.target.value)}
+              placeholder="Leave empty to use the existing or default policy"
+              rows={7}
+              spellCheck={false}
+            />
+          </div>
+        </details>
+
+        {error && (
+          <p className="ff-error-message" role="alert">
+            {error}
+          </p>
+        )}
+
+        <div className="ff-form-actions">
+          <button
+            type="button"
+            className="ff-secondary-button"
+            disabled={busy}
+            onClick={onCancel}
+          >
+            Cancel
+          </button>
+
+          <button
+            type="submit"
+            className="ff-primary-button"
+            disabled={busy || !name.trim()}
+          >
+            {busy ? "Saving..." : step ? "Save changes" : "Add step"}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
 
 export default function WorkflowDetailPage() {
   const { id } = useParams();
-  const { user, accessToken, logout } = useAuth();
-
-  const basePath = `/workflows/${id}`;
+  const { accessToken, logout } = useAuth();
 
   const [workflow, setWorkflow] = useState(null);
   const [steps, setSteps] = useState([]);
   const [executions, setExecutions] = useState([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
-  const [busy, setBusy] = useState("");
-  const [activeTab, setActiveTab] = useState("steps");
-  const [name, setName] = useState("");
-  const [description, setDescription] = useState("");
-  const [isActive, setIsActive] = useState(true);
 
-  const [stepName, setStepName] = useState("");
-  const [stepType, setStepType] = useState("compress");
-  const [config, setConfig] = useState(
-    JSON.stringify(stepConfigurations.compress, null, 2),
-  );
+  const [activeTab, setActiveTab] = useState("steps");
+
+  const [error, setError] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [reloadKey, setReloadKey] = useState(0);
+  const [busy, setBusy] = useState(false);
+
+  const [showStepEditor, setShowStepEditor] = useState(false);
+  const [editingStep, setEditingStep] = useState(null);
+
+  const workflowPath = `/workflows/${id}`;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -41,39 +242,38 @@ export default function WorkflowDetailPage() {
           signal: controller.signal,
         };
 
-        const [workflowData, stepData, executionData] = await Promise.all([
-          apiRequest(basePath, options),
-          apiRequest(`${basePath}/steps`, options),
-          apiRequest(`${basePath}/executions`, options),
-        ]);
+        const [workflowResult, stepResult, executionResult] = await Promise.all(
+          [
+            apiRequest(workflowPath, options),
+            apiRequest(`${workflowPath}/steps`, options),
+            apiRequest(`${workflowPath}/executions`, options),
+          ],
+        );
 
-        setWorkflow(workflowData.workflow);
-        setName(workflowData.workflow.name);
-        setDescription(workflowData.workflow.description || "");
-        setIsActive(workflowData.workflow.is_active);
-
-        setSteps(stepData.steps);
-        setExecutions(executionData.executions);
+        if (!controller.signal.aborted) {
+          setWorkflow(workflowResult.workflow);
+          setSteps(stepResult.steps);
+          setExecutions(executionResult.executions);
+          setLoadError("");
+        }
       } catch (error) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || error.name === "AbortError") {
+          return;
+        }
 
         if (error.status === 401) {
           logout();
           return;
         }
 
-        setError(error.message);
-      } finally {
-        if (!controller.signal.aborted) {
-          setLoading(false);
-        }
+        setLoadError(error.message);
       }
     }
 
     loadWorkflow();
 
     return () => controller.abort();
-  }, [basePath, accessToken, logout]);
+  }, [workflowPath, accessToken, logout, reloadKey]);
 
   const hasActiveExecution = executions.some(
     (execution) =>
@@ -81,425 +281,436 @@ export default function WorkflowDetailPage() {
   );
 
   useEffect(() => {
-    if (!hasActiveExecution) return;
+    if (!hasActiveExecution) {
+      return;
+    }
 
     const controller = new AbortController();
     let timeout;
 
     async function pollExecutions() {
       try {
-        const data = await apiRequest(`${basePath}/executions`, {
+        const result = await apiRequest(`${workflowPath}/executions`, {
           token: accessToken,
           signal: controller.signal,
         });
 
-        setExecutions(data.executions);
+        if (controller.signal.aborted) {
+          return;
+        }
+
+        setExecutions(result.executions);
+
+        const stillRunning = result.executions.some(
+          (execution) =>
+            execution.status === "pending" || execution.status === "running",
+        );
+
+        if (stillRunning) {
+          timeout = setTimeout(pollExecutions, 3000);
+        }
       } catch (error) {
-        if (controller.signal.aborted) return;
+        if (controller.signal.aborted || error.name === "AbortError") {
+          return;
+        }
 
         if (error.status === 401) {
           logout();
           return;
         }
 
-        setError(error.message);
-      } finally {
-        if (!controller.signal.aborted) {
-          timeout = setTimeout(pollExecutions, 3000);
-        }
+        timeout = setTimeout(pollExecutions, 3000);
       }
     }
 
     timeout = setTimeout(pollExecutions, 3000);
 
     return () => {
-      controller.abort();
       clearTimeout(timeout);
+      controller.abort();
     };
-  }, [hasActiveExecution, basePath, accessToken, logout]);
+  }, [hasActiveExecution, workflowPath, accessToken, logout]);
 
-  async function performAction(action, callback) {
-    setBusy(action);
+  async function performAction(action) {
+    setBusy(true);
     setError("");
 
     try {
-      await callback();
+      await action();
     } catch (error) {
       if (error.status === 401) {
         logout();
-        return;
+      } else {
+        setError(error.message);
       }
-
-      setError(error.message);
     } finally {
-      setBusy("");
+      setBusy(false);
     }
   }
 
-  function handleSaveWorkflow(event) {
-    event.preventDefault();
+  function openStepEditor(step = null) {
+    setEditingStep(step);
+    setShowStepEditor(true);
+    setError("");
+  }
 
-    performAction("save", async () => {
-      const data = await apiRequest(basePath, {
-        method: "PATCH",
-        token: accessToken,
-        body: {
-          name: name.trim(),
-          description: description.trim(),
-          is_active: isActive,
+  async function saveStep(payload) {
+    await performAction(async () => {
+      const result = await apiRequest(
+        editingStep
+          ? `${workflowPath}/steps/${editingStep.id}`
+          : `${workflowPath}/steps`,
+        {
+          method: editingStep ? "PATCH" : "POST",
+          token: accessToken,
+          body: payload,
         },
-      });
+      );
 
-      setWorkflow(data.workflow);
+      setSteps((current) =>
+        [
+          ...current.filter((step) => step.id !== result.step.id),
+          result.step,
+        ].sort((a, b) => a.position - b.position),
+      );
+
+      setShowStepEditor(false);
+      setEditingStep(null);
     });
   }
 
-  function handleAddStep(event) {
-    event.preventDefault();
-
-    performAction("add-step", async () => {
-      let parsedConfig;
-
-      try {
-        parsedConfig = JSON.parse(config);
-      } catch {
-        throw new Error("Step configuration must be valid JSON.");
-      }
-
-      if (
-        !parsedConfig ||
-        typeof parsedConfig !== "object" ||
-        Array.isArray(parsedConfig)
-      ) {
-        throw new Error("Configuration must be a JSON object.");
-      }
-
-      const position = Math.max(0, ...steps.map((step) => step.position)) + 1;
-
-      const data = await apiRequest(`${basePath}/steps`, {
-        method: "POST",
-        token: accessToken,
-        body: {
-          name: stepName.trim(),
-          step_type: stepType,
-          config: parsedConfig,
-          position,
-        },
-      });
-
-      setSteps((current) => [...current, data.step]);
-      setStepName("");
-    });
-  }
-
-  function handleDeleteStep(step) {
-    if (!window.confirm(`Remove "${step.name}" from this workflow?`)) {
+  async function removeStep(step) {
+    if (!window.confirm(`Remove "${step.name}"?`)) {
       return;
     }
 
-    performAction("delete-step", async () => {
-      await apiRequest(`${basePath}/steps/${step.id}`, {
+    await performAction(async () => {
+      await apiRequest(`${workflowPath}/steps/${step.id}`, {
         method: "DELETE",
         token: accessToken,
       });
 
       setSteps((current) => current.filter((item) => item.id !== step.id));
+
+      if (editingStep?.id === step.id) {
+        setShowStepEditor(false);
+        setEditingStep(null);
+      }
     });
   }
 
-  function handleRunWorkflow() {
-    performAction("run", async () => {
-      const data = await apiRequest(`${basePath}/executions`, {
+  async function runWorkflow() {
+    await performAction(async () => {
+      const result = await apiRequest(`${workflowPath}/executions`, {
         method: "POST",
         token: accessToken,
       });
 
-      setExecutions((current) => [data.execution, ...current]);
+      setExecutions((current) => [
+        result.execution,
+        ...current.filter((execution) => execution.id !== result.execution.id),
+      ]);
+
       setActiveTab("executions");
     });
   }
 
-  function handleRefreshExecutions() {
-    performAction("refresh", async () => {
-      const data = await apiRequest(`${basePath}/executions`, {
+  async function refreshExecutions() {
+    await performAction(async () => {
+      const result = await apiRequest(`${workflowPath}/executions`, {
         token: accessToken,
       });
 
-      setExecutions(data.executions);
+      setExecutions(result.executions);
     });
   }
 
-  return (
-    <main className="workspace">
-      <header className="workspace-header">
-        <Link to="/workflows" className="wordmark">
-          FlowForge<span>.</span>
+  async function saveSettings(event) {
+    event.preventDefault();
+
+    const formData = new FormData(event.currentTarget);
+
+    await performAction(async () => {
+      const result = await apiRequest(workflowPath, {
+        method: "PATCH",
+        token: accessToken,
+        body: {
+          name: String(formData.get("name")).trim(),
+          description: String(formData.get("description")).trim(),
+          is_active: formData.get("is_active") === "on",
+        },
+      });
+
+      setWorkflow(result.workflow);
+    });
+  }
+
+  if (loadError) {
+    return (
+      <main className="ff-workflow-detail">
+        <Link to="/workflows" className="ff-detail-back">
+          Back to workflows
         </Link>
 
-        <div className="account">
-          <span>{user.email}</span>
+        <p role="alert" className="ff-error-message">
+          {loadError}
+        </p>
 
-          <button className="secondary-button" onClick={logout}>
-            Sign out
-          </button>
+        <button
+          type="button"
+          className="ff-secondary-button"
+          onClick={() => {
+            setLoadError("");
+            setReloadKey((value) => value + 1);
+          }}
+        >
+          Try again
+        </button>
+      </main>
+    );
+  }
+
+  if (!workflow || String(workflow.id) !== id) {
+    return (
+      <main className="ff-workflow-detail" role="status">
+        Loading workflow...
+      </main>
+    );
+  }
+
+  const nextPosition = Math.max(0, ...steps.map((step) => step.position)) + 1;
+
+  return (
+    <main className="ff-workflow-detail">
+      <Link to="/workflows" className="ff-detail-back">
+        ← All workflows
+      </Link>
+
+      <header className="ff-detail-header">
+        <div>
+          <h1>{workflow.name}</h1>
+
+          {workflow.description && <p>{workflow.description}</p>}
+
+          <div className="ff-detail-meta">
+            <Status status={workflow.is_active ? "active" : "inactive"} />
+
+            <span>
+              {steps.length} {steps.length === 1 ? "step" : "steps"}
+            </span>
+          </div>
         </div>
+
+        <button
+          type="button"
+          className="ff-primary-button"
+          onClick={runWorkflow}
+          disabled={busy || !workflow.is_active || steps.length === 0}
+        >
+          Run workflow
+        </button>
       </header>
 
-      <section className="workspace-content">
-        <Link className="back-link" to="/workflows">
-          All workflows
-        </Link>
+      <div className="ff-detail-tabs" aria-label="Workflow sections">
+        {["steps", "executions", "settings"].map((tab) => (
+          <button
+            key={tab}
+            type="button"
+            aria-pressed={activeTab === tab}
+            className={activeTab === tab ? "is-active" : ""}
+            onClick={() => {
+              setActiveTab(tab);
+              setError("");
+            }}
+          >
+            {tab.charAt(0).toUpperCase() + tab.slice(1)}
+          </button>
+        ))}
+      </div>
 
-        {loading && <p role="status">Loading workflow...</p>}
+      {error && (
+        <p className="ff-detail-error" role="alert">
+          {error}
+        </p>
+      )}
 
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
+      {activeTab === "steps" && (
+        <section>
+          <div className="ff-detail-section-heading">
+            <h2>Workflow steps</h2>
 
-        {workflow && !loading && (
-          <>
-            <div className="section-heading">
-              <div>
-                <h1>{workflow.name}</h1>
-                <p className="muted">
-                  {workflow.description || "No description"}
-                </p>
-              </div>
+            <button
+              type="button"
+              className="ff-secondary-button"
+              onClick={() => openStepEditor()}
+              disabled={busy}
+            >
+              + Add step
+            </button>
+          </div>
 
+          {steps.length === 0 ? (
+            <div className="ff-empty-state">
+              <h3>No steps configured yet.</h3>
+              <p>Add a step to define what this workflow does.</p>
+            </div>
+          ) : (
+            <div className="ff-step-list">
+              {steps.map((step) => (
+                <article className="ff-step-row" key={step.id}>
+                  <span className="ff-step-position">
+                    {String(step.position).padStart(2, "0")}
+                  </span>
+
+                  <div className="ff-step-information">
+                    <h3>{step.name}</h3>
+
+                    <p>{STEP_TYPES[step.step_type]?.label || step.step_type}</p>
+                  </div>
+
+                  <div className="ff-step-actions">
+                    <button
+                      type="button"
+                      onClick={() => openStepEditor(step)}
+                      disabled={busy}
+                    >
+                      Edit
+                    </button>
+
+                    <button
+                      type="button"
+                      className="ff-remove-button"
+                      onClick={() => removeStep(step)}
+                      disabled={busy}
+                    >
+                      Remove
+                    </button>
+                  </div>
+                </article>
+              ))}
+            </div>
+          )}
+
+          {showStepEditor && (
+            <StepEditor
+              key={editingStep?.id || "new-step"}
+              step={editingStep}
+              nextPosition={nextPosition}
+              busy={busy}
+              onSave={saveStep}
+              onCancel={() => setShowStepEditor(false)}
+            />
+          )}
+        </section>
+      )}
+
+      {activeTab === "executions" && (
+        <section>
+          <div className="ff-detail-section-heading">
+            <h2>Execution history</h2>
+
+            <button
+              type="button"
+              className="ff-secondary-button"
+              onClick={refreshExecutions}
+              disabled={busy}
+            >
+              Refresh
+            </button>
+          </div>
+
+          {hasActiveExecution && (
+            <p className="ff-live-status">
+              Execution in progress. Updating automatically.
+            </p>
+          )}
+
+          {executions.length === 0 ? (
+            <div className="ff-empty-state">
+              <h3>No executions yet.</h3>
+              <p>Run this workflow to begin its execution history.</p>
+            </div>
+          ) : (
+            <div className="ff-workflow-table-wrap">
+              <table className="ff-workflow-table">
+                <thead>
+                  <tr>
+                    <th>Run ID</th>
+                    <th>Status</th>
+                    <th>Created</th>
+                    <th>Finished</th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  {executions.map((execution) => (
+                    <tr key={execution.id}>
+                      <td>#{execution.id}</td>
+
+                      <td>
+                        <Status status={execution.status} />
+                      </td>
+
+                      <td>{formatDate(execution.created_at)}</td>
+
+                      <td>{formatDate(execution.finished_at)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      )}
+
+      {activeTab === "settings" && (
+        <section className="ff-step-editor">
+          <h2>Workflow settings</h2>
+
+          <form key={JSON.stringify(workflow)} onSubmit={saveSettings}>
+            <div className="ff-detail-field">
+              <label htmlFor="name">Workflow name</label>
+
+              <input
+                id="name"
+                name="name"
+                defaultValue={workflow.name}
+                required
+              />
+            </div>
+
+            <div className="ff-detail-field">
+              <label htmlFor="description">Description</label>
+
+              <textarea
+                id="description"
+                name="description"
+                defaultValue={workflow.description || ""}
+                rows={4}
+              />
+            </div>
+
+            <label className="ff-active-checkbox">
+              <input
+                type="checkbox"
+                name="is_active"
+                defaultChecked={workflow.is_active}
+              />
+              Workflow is active
+            </label>
+
+            <div className="ff-form-actions">
               <button
-                onClick={handleRunWorkflow}
-                disabled={
-                  Boolean(busy) || !workflow.is_active || steps.length === 0
-                }
+                type="submit"
+                className="ff-primary-button"
+                disabled={busy}
               >
-                {busy === "run" ? "Starting..." : "Run workflow"}
+                {busy ? "Saving..." : "Save settings"}
               </button>
             </div>
-            <nav className="detail-tabs" aria-label="Workflow sections">
-              <button
-                type="button"
-                className={activeTab === "settings" ? "selected" : ""}
-                aria-pressed={activeTab === "settings"}
-                onClick={() => setActiveTab("settings")}
-              >
-                Settings
-              </button>
-
-              <button
-                type="button"
-                className={activeTab === "steps" ? "selected" : ""}
-                aria-pressed={activeTab === "steps"}
-                onClick={() => setActiveTab("steps")}
-              >
-                Steps ({steps.length})
-              </button>
-
-              <button
-                type="button"
-                className={activeTab === "executions" ? "selected" : ""}
-                aria-pressed={activeTab === "executions"}
-                onClick={() => setActiveTab("executions")}
-              >
-                Executions ({executions.length})
-              </button>
-            </nav>
-            <section
-              className="detail-section"
-              hidden={activeTab !== "settings"}
-            >
-              <h2>Workflow settings</h2>
-
-              <form onSubmit={handleSaveWorkflow}>
-                <label htmlFor="detail-name">Name</label>
-
-                <input
-                  id="detail-name"
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  maxLength={150}
-                  required
-                />
-
-                <label htmlFor="detail-description">Description</label>
-
-                <textarea
-                  id="detail-description"
-                  value={description}
-                  onChange={(event) => setDescription(event.target.value)}
-                  rows={3}
-                />
-
-                <label className="checkbox-label">
-                  <input
-                    type="checkbox"
-                    checked={isActive}
-                    onChange={(event) => setIsActive(event.target.checked)}
-                  />
-                  Active workflow
-                </label>
-
-                <div className="form-actions">
-                  <button disabled={Boolean(busy) || !name.trim()}>
-                    {busy === "save" ? "Saving..." : "Save changes"}
-                  </button>
-                </div>
-              </form>
-            </section>
-
-            <section className="detail-section" hidden={activeTab !== "steps"}>
-              <h2>Workflow steps</h2>
-
-              <p className="muted">{steps.length} configured steps</p>
-
-              {steps.length === 0 ? (
-                <p className="muted">No steps configured.</p>
-              ) : (
-                <div className="step-list">
-                  {steps.map((step) => (
-                    <article className="step-item" key={step.id}>
-                      <div className="step-position">{step.position}</div>
-
-                      <div className="step-information">
-                        <strong>{step.name}</strong>
-                        <span className="muted">{step.step_type}</span>
-                      </div>
-
-                      <button
-                        className="secondary-button"
-                        disabled={Boolean(busy)}
-                        onClick={() => handleDeleteStep(step)}
-                      >
-                        Remove
-                      </button>
-                    </article>
-                  ))}
-                </div>
-              )}
-
-              <form onSubmit={handleAddStep}>
-                <h3>Add step</h3>
-
-                <label htmlFor="step-name">Step name</label>
-
-                <input
-                  id="step-name"
-                  value={stepName}
-                  onChange={(event) => setStepName(event.target.value)}
-                  required
-                />
-
-                <label htmlFor="step-type">Step type</label>
-
-                <select
-                  id="step-type"
-                  value={stepType}
-                  onChange={(event) => {
-                    const type = event.target.value;
-                    setStepType(type);
-                    setConfig(
-                      JSON.stringify(stepConfigurations[type], null, 2),
-                    );
-                  }}
-                >
-                  <option value="compress">Video compression</option>
-
-                  <option value="thumbnail">Thumbnail generation</option>
-                </select>
-
-                <label htmlFor="step-config">Configuration</label>
-
-                <textarea
-                  id="step-config"
-                  className="code-input"
-                  value={config}
-                  onChange={(event) => setConfig(event.target.value)}
-                  rows={5}
-                  spellCheck={false}
-                  required
-                />
-
-                <div className="form-actions">
-                  <button disabled={Boolean(busy) || !stepName.trim()}>
-                    {busy === "add-step" ? "Adding..." : "Add step"}
-                  </button>
-                </div>
-              </form>
-            </section>
-
-            <section
-              className="detail-section"
-              hidden={activeTab !== "executions"}
-            >
-              <div className="section-heading">
-                <h2>Execution history</h2>
-
-                <button
-                  className="secondary-button"
-                  disabled={Boolean(busy)}
-                  onClick={handleRefreshExecutions}
-                >
-                  Refresh
-                </button>
-              </div>
-
-              {hasActiveExecution && (
-                <p className="muted" role="status">
-                  Updating execution statuses...
-                </p>
-              )}
-
-              {executions.length === 0 ? (
-                <p className="muted">No executions yet.</p>
-              ) : (
-                <div className="workflow-table">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th>Run ID</th>
-                        <th>Status</th>
-                        <th>Created</th>
-                        <th>Finished</th>
-                      </tr>
-                    </thead>
-
-                    <tbody>
-                      {executions.map((execution) => (
-                        <tr key={execution.id}>
-                          <td>#{execution.id}</td>
-
-                          <td>
-                            <span
-                              className={`status-label ${execution.status}`}
-                            >
-                              {execution.status}
-                            </span>
-                          </td>
-
-                          <td>
-                            {new Date(execution.created_at).toLocaleString(
-                              "en-IN",
-                            )}
-                          </td>
-
-                          <td>
-                            {execution.finished_at
-                              ? new Date(execution.finished_at).toLocaleString(
-                                  "en-IN",
-                                )
-                              : "—"}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-              )}
-            </section>
-          </>
-        )}
-      </section>
+          </form>
+        </section>
+      )}
     </main>
   );
 }

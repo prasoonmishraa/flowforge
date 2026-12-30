@@ -1,8 +1,13 @@
 import { Navigate, Route, Routes } from "react-router";
-import { useAuth } from "./auth/authContext";
-import AuthPage from "./pages/AuthPage";
-import WorkflowsPage from "./pages/WorkflowsPage";
-import WorkflowDetailPage from "./pages/WorkflowDetailPage";
+
+import { useAuth } from "./auth/authContext.js";
+
+import LandingPage from "./pages/LandingPage.jsx";
+import AuthPage from "./pages/AuthPage.jsx";
+import WorkflowsPage from "./pages/WorkflowsPage.jsx";
+import WorkflowDetailPage from "./pages/WorkflowDetailPage.jsx";
+
+import WorkspaceLayout from "./layouts/WorkspaceLayout.jsx";
 
 function ProtectedRoute({ children }) {
   const { accessToken } = useAuth();
@@ -17,15 +22,7 @@ function ProtectedRoute({ children }) {
 export default function App() {
   return (
     <Routes>
-      <Route
-        path="/workflows/:id"
-        element={
-          <ProtectedRoute>
-            <WorkflowDetailPage />
-          </ProtectedRoute>
-        }
-      />
-      <Route path="/" element={<Navigate to="/workflows" replace />} />
+      <Route path="/" element={<LandingPage />} />
 
       <Route path="/login" element={<AuthPage key="login" mode="login" />} />
 
@@ -35,13 +32,16 @@ export default function App() {
       />
 
       <Route
-        path="/workflows"
         element={
           <ProtectedRoute>
-            <WorkflowsPage />
+            <WorkspaceLayout />
           </ProtectedRoute>
         }
-      />
+      >
+        <Route path="/workflows" element={<WorkflowsPage />} />
+
+        <Route path="/workflows/:id" element={<WorkflowDetailPage />} />
+      </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>

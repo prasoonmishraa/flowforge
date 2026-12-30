@@ -2,10 +2,10 @@
 -- PostgreSQL database dump
 --
 
-\restrict 5vX1aHmnQnRqWEjre94o20bCyJcV1D8V0CweSTYohtCwU6z6epaJ0RDazesf4e6
+\restrict KrLixkvhLYO8zwoN2BWHBsePTZVgcnGH3OPCq7u83nLPGarcXbVENqcpbeME76k
 
--- Dumped from database version 18.4 (Homebrew)
--- Dumped by pg_dump version 18.4 (Homebrew)
+-- Dumped from database version 18.7 (Debian 18.7-1.pgdg13+5)
+-- Dumped by pg_dump version 18.7 (Debian 18.7-1.pgdg13+5)
 
 SET statement_timeout = 0;
 SET lock_timeout = 0;
@@ -59,6 +59,36 @@ SET default_tablespace = '';
 SET default_table_access_method = heap;
 
 --
+-- Name: auth_sessions; Type: TABLE; Schema: public; Owner: -
+--
+
+CREATE TABLE public.auth_sessions (
+    id bigint NOT NULL,
+    user_id bigint NOT NULL,
+    token_hash text NOT NULL,
+    created_at timestamp with time zone DEFAULT now() NOT NULL,
+    expires_at timestamp with time zone NOT NULL,
+    revoked_at timestamp with time zone,
+    CONSTRAINT auth_sessions_expiration_check CHECK ((expires_at > created_at)),
+    CONSTRAINT auth_sessions_token_hash_check CHECK ((token_hash ~ '^[0-9a-f]{64}$'::text))
+);
+
+
+--
+-- Name: auth_sessions_id_seq; Type: SEQUENCE; Schema: public; Owner: -
+--
+
+ALTER TABLE public.auth_sessions ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+    SEQUENCE NAME public.auth_sessions_id_seq
+    START WITH 1
+    INCREMENT BY 1
+    NO MINVALUE
+    NO MAXVALUE
+    CACHE 1
+);
+
+
+--
 -- Name: execution_step_dependencies; Type: TABLE; Schema: public; Owner: -
 --
 
@@ -97,7 +127,7 @@ CREATE TABLE public.execution_steps (
     CONSTRAINT execution_steps_name_check CHECK ((btrim((name)::text) <> ''::text)),
     CONSTRAINT execution_steps_position_check CHECK (("position" > 0)),
     CONSTRAINT execution_steps_retry_policy_check CHECK ((jsonb_typeof(retry_policy) = 'object'::text)),
-    CONSTRAINT execution_steps_status_check CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying, 'completed'::character varying, 'failed'::character varying, 'skipped'::character varying])::text[]))),
+    CONSTRAINT execution_steps_status_check CHECK (((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('running'::character varying)::text, ('completed'::character varying)::text, ('failed'::character varying)::text, ('skipped'::character varying)::text]))),
     CONSTRAINT execution_steps_step_type_check CHECK ((btrim((step_type)::text) <> ''::text))
 );
 
@@ -130,7 +160,7 @@ CREATE TABLE public.executions (
     worker_token uuid,
     locked_until timestamp with time zone,
     last_heartbeat_at timestamp with time zone,
-    CONSTRAINT executions_status_check CHECK (((status)::text = ANY ((ARRAY['pending'::character varying, 'running'::character varying, 'completed'::character varying, 'failed'::character varying])::text[])))
+    CONSTRAINT executions_status_check CHECK (((status)::text = ANY (ARRAY[('pending'::character varying)::text, ('running'::character varying)::text, ('completed'::character varying)::text, ('failed'::character varying)::text])))
 );
 
 
@@ -289,6 +319,22 @@ ALTER TABLE public.workflows ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
 
 
 --
+-- Name: auth_sessions auth_sessions_pkey; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_sessions
+    ADD CONSTRAINT auth_sessions_pkey PRIMARY KEY (id);
+
+
+--
+-- Name: auth_sessions auth_sessions_token_hash_key; Type: CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_sessions
+    ADD CONSTRAINT auth_sessions_token_hash_key UNIQUE (token_hash);
+
+
+--
 -- Name: execution_step_dependencies execution_step_dependencies_pkey; Type: CONSTRAINT; Schema: public; Owner: -
 --
 
@@ -393,6 +439,20 @@ ALTER TABLE ONLY public.workflows
 
 
 --
+-- Name: auth_sessions_expires_at_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX auth_sessions_expires_at_idx ON public.auth_sessions USING btree (expires_at);
+
+
+--
+-- Name: auth_sessions_user_id_idx; Type: INDEX; Schema: public; Owner: -
+--
+
+CREATE INDEX auth_sessions_user_id_idx ON public.auth_sessions USING btree (user_id);
+
+
+--
 -- Name: idx_execution_step_dependencies_predecessor; Type: INDEX; Schema: public; Owner: -
 --
 
@@ -439,6 +499,14 @@ CREATE UNIQUE INDEX users_email_lower_unique_idx ON public.users USING btree (lo
 --
 
 CREATE TRIGGER execution_steps_status_transition_guard BEFORE UPDATE OF status ON public.execution_steps FOR EACH ROW EXECUTE FUNCTION public.prevent_invalid_execution_step_transition();
+
+
+--
+-- Name: auth_sessions auth_sessions_user_id_fkey; Type: FK CONSTRAINT; Schema: public; Owner: -
+--
+
+ALTER TABLE ONLY public.auth_sessions
+    ADD CONSTRAINT auth_sessions_user_id_fkey FOREIGN KEY (user_id) REFERENCES public.users(id) ON DELETE CASCADE;
 
 
 --
@@ -525,4 +593,4 @@ ALTER TABLE ONLY public.workflows
 -- PostgreSQL database dump complete
 --
 
-\unrestrict 5vX1aHmnQnRqWEjre94o20bCyJcV1D8V0CweSTYohtCwU6z6epaJ0RDazesf4e6
+\unrestrict KrLixkvhLYO8zwoN2BWHBsePTZVgcnGH3OPCq7u83nLPGarcXbVENqcpbeME76k

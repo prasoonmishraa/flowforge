@@ -503,3 +503,28 @@ select {
 .status-label {
   text-transform: capitalize;
 }
+.session-screen {
+  min-height: 100vh;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 24px;
+  text-align: center;
+}
+
+.session-screen h1 {
+  margin: 0;
+}
+
+.session-screen p {
+  color: #6b746c;
+}
+
+.session-notice {
+  padding: 12px 24px;
+  background: #f5e7e7;
+  color: #693b4a;
+  text-align: center;
+}
