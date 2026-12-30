@@ -21,6 +21,8 @@ import { getExecutionStats } from "./services/getExecutionStats.js";
 import authRoutes from "./routes/authRoutes.js";
 import { authenticate } from "./middleware/authenticate.js";
 import { createCorsOptions } from "./middleware/corsOptions.js";
+import { createAuthRateLimiter } from "./middleware/authRateLimiter.js";
+import { httpLogSerializers } from "./middleware/httpLogSerializers.js";
 
 const app = express();
 
@@ -28,22 +30,40 @@ app.use(helmet());
 
 app.use(cors(createCorsOptions()));
 
-app.use(express.json());
-
 app.use(
   pinoHttp({
     logger: logger.child({
       service: "flowforge-api",
     }),
     genReqId: () => randomUUID(),
+    serializers: httpLogSerializers,
   }),
 );
-app.use("/api/auth", authRoutes);
 
 app.use((req, res, next) => {
   res.setHeader("X-Request-Id", req.id);
   next();
 });
+
+app.post(
+  "/api/auth/login",
+  createAuthRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    limit: 10,
+  }),
+);
+
+app.post(
+  "/api/auth/register",
+  createAuthRateLimiter({
+    windowMs: 60 * 60 * 1000,
+    limit: 5,
+  }),
+);
+
+app.use(express.json({ limit: "100kb" }));
+
+app.use("/api/auth", authRoutes);
 
 app.use("/api/workflows", authenticate);
 

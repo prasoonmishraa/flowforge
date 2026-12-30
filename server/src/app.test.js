@@ -947,3 +947,101 @@ describe("DELETE /api/workflows/:id/steps/:stepId", () => {
     expect(response.body.error.code).toBe("INTERNAL_SERVER_ERROR");
   });
 });
+describe("Request body protection", () => {
+  it("rejects JSON payloads exceeding the size limit", async () => {
+    const response = await request(app)
+      .post("/api/workflows")
+      .send({
+        name: "Large Workflow",
+        description: "a".repeat(101 * 1024),
+      });
+
+    expect(response.status).toBe(413);
+    expect(response.body.error).toEqual({
+      code: "PAYLOAD_TOO_LARGE",
+      message: "Request body exceeds the allowed size",
+    });
+
+    expect(pool.query).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed JSON payloads", async () => {
+    const response = await request(app)
+      .post("/api/workflows")
+      .set("Content-Type", "application/json")
+      .send('{"name":');
+
+    expect(response.status).toBe(400);
+    expect(response.body.error).toEqual({
+      code: "INVALID_JSON",
+      message: "Request body contains invalid JSON",
+    });
+
+    expect(pool.query).not.toHaveBeenCalled();
+  });
+
+  it("includes a request ID when rejecting oversized payloads", async () => {
+    const response = await request(app)
+      .post("/api/workflows")
+      .send({
+        name: "a".repeat(101 * 1024),
+      });
+
+    expect(response.status).toBe(413);
+    expect(response.headers["x-request-id"]).toBeTruthy();
+  });
+
+  it("includes a request ID when rejecting malformed JSON", async () => {
+    const response = await request(app)
+      .post("/api/workflows")
+      .set("Content-Type", "application/json")
+      .send('{"name":');
+
+    expect(response.status).toBe(400);
+    expect(response.headers["x-request-id"]).toBeTruthy();
+  });
+});
+describe("Error response security", () => {
+  it("does not expose internal database error codes", async () => {
+    const error = new Error("Sensitive database information");
+    error.code = "XX000";
+
+    pool.query.mockRejectedValueOnce(error);
+
+    const response = await request(app).get("/api/workflows");
+
+    expect(response.status).toBe(500);
+    expect(response.body.error).toEqual({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "An unexpected error occurred",
+    });
+  });
+
+  it("handles invalid HTTP error status codes", async () => {
+    const error = new Error("Unexpected failure");
+    error.statusCode = 200;
+
+    pool.query.mockRejectedValueOnce(error);
+
+    const response = await request(app).get("/api/workflows");
+
+    expect(response.status).toBe(500);
+    expect(response.body.error.code).toBe("INTERNAL_SERVER_ERROR");
+  });
+
+  it("does not expose internal details in 503 responses", async () => {
+    const error = new Error("Internal database connection failure");
+    error.statusCode = 503;
+    error.code = "INTERNAL_CONNECTION_ERROR";
+
+    pool.query.mockRejectedValueOnce(error);
+
+    const response = await request(app).get("/api/workflows");
+
+    expect(response.status).toBe(503);
+    expect(response.body.error).toEqual({
+      code: "INTERNAL_SERVER_ERROR",
+      message: "An unexpected error occurred",
+    });
+  });
+});
