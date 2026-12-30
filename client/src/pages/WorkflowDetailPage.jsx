@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
-import { Link, useParams } from "react-router";
+import { Link, useParams, useSearchParams } from "react-router";
 
 import { useAuth } from "../auth/authContext.js";
 import { apiRequest } from "../api/apiClient.js";
 
 import "../styles/workflowDetail.css";
+import WorkflowGraph from "../components/WorkflowGraph.jsx";
 
 const STEP_TYPES = {
   compress: {
@@ -220,8 +221,15 @@ export default function WorkflowDetailPage() {
   const [steps, setSteps] = useState([]);
   const [executions, setExecutions] = useState([]);
 
-  const [activeTab, setActiveTab] = useState("steps");
+  const [searchParams] = useSearchParams();
 
+  const [activeTab, setActiveTab] = useState(() => {
+    const tab = searchParams.get("tab");
+
+    return ["steps", "graph", "executions", "settings"].includes(tab)
+      ? tab
+      : "steps";
+  });
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [reloadKey, setReloadKey] = useState(0);
@@ -512,7 +520,7 @@ export default function WorkflowDetailPage() {
       </header>
 
       <div className="ff-detail-tabs" aria-label="Workflow sections">
-        {["steps", "executions", "settings"].map((tab) => (
+        {["steps", "graph", "executions", "settings"].map((tab) => (
           <button
             key={tab}
             type="button"
@@ -604,6 +612,8 @@ export default function WorkflowDetailPage() {
         </section>
       )}
 
+      {activeTab === "graph" && <WorkflowGraph workflowId={id} steps={steps} />}
+
       {activeTab === "executions" && (
         <section>
           <div className="ff-detail-section-heading">
@@ -645,7 +655,14 @@ export default function WorkflowDetailPage() {
                 <tbody>
                   {executions.map((execution) => (
                     <tr key={execution.id}>
-                      <td>#{execution.id}</td>
+                      <td>
+                        <Link
+                          className="ff-execution-back"
+                          to={`/workflows/${id}/executions/${execution.id}`}
+                        >
+                          #{execution.id}
+                        </Link>
+                      </td>
 
                       <td>
                         <Status status={execution.status} />

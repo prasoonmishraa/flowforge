@@ -8,6 +8,7 @@ import WorkflowsPage from "./pages/WorkflowsPage.jsx";
 import WorkflowDetailPage from "./pages/WorkflowDetailPage.jsx";
 
 import WorkspaceLayout from "./layouts/WorkspaceLayout.jsx";
+import ExecutionDetailPage from "./pages/ExecutionDetailPage.jsx";
 
 function ProtectedRoute({ children }) {
   const { accessToken } = useAuth();
@@ -41,6 +42,10 @@ export default function App() {
         <Route path="/workflows" element={<WorkflowsPage />} />
 
         <Route path="/workflows/:id" element={<WorkflowDetailPage />} />
+        <Route
+          path="/workflows/:id/executions/:executionId"
+          element={<ExecutionDetailPage />}
+        />
       </Route>
 
       <Route path="*" element={<Navigate to="/" replace />} />

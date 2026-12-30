@@ -1,0 +1,177 @@
+.ff-graph-description {
+  color: var(--ff-muted);
+  font-size: 16px;
+  line-height: 1.5;
+  margin: 8px 0;
+}
+
+.ff-graph-canvas {
+  width: 100%;
+  height: 480px;
+  background: var(--ff-paper);
+  border: 1px solid var(--ff-border);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.ff-graph-node {
+  width: 205px;
+  min-height: 116px;
+  padding: 15px 18px;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  justify-content: center;
+  background: var(--ff-surface);
+  border: 1px solid var(--ff-border);
+  border-radius: 6px;
+  color: var(--ff-ink);
+  font-family: var(--ff-font-body);
+}
+
+.ff-graph-node.is-selected {
+  border-color: var(--ff-burgundy);
+  outline: 1px solid var(--ff-burgundy);
+}
+
+.ff-graph-node-position {
+  font-family: var(--ff-font-heading);
+  font-size: 23px;
+  color: var(--ff-rose);
+  line-height: 1;
+}
+
+.ff-graph-node strong {
+  font-size: 16px;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.ff-graph-node > span {
+  color: var(--ff-muted);
+  font-size: 13px;
+}
+
+.ff-graph-canvas .react-flow__handle {
+  width: 10px;
+  height: 10px;
+  border: 2px solid var(--ff-paper);
+  background: var(--ff-burgundy);
+}
+
+.ff-graph-canvas .react-flow__controls {
+  border: 1px solid var(--ff-border);
+  border-radius: 4px;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.ff-graph-canvas .react-flow__controls-button {
+  background: var(--ff-surface);
+  border-bottom: 1px solid var(--ff-border);
+  color: var(--ff-burgundy);
+  fill: var(--ff-burgundy);
+}
+
+.ff-graph-caption {
+  margin: 12px 0 32px;
+  color: var(--ff-muted);
+  font-size: 14px;
+}
+
+.ff-graph-connections {
+  border: 1px solid var(--ff-border);
+  background: var(--ff-surface);
+  border-radius: 5px;
+  padding: 24px;
+}
+
+.ff-graph-connections h3 {
+  margin: 0 0 24px;
+  font-family: var(--ff-font-heading);
+  font-size: 30px;
+  font-weight: 400;
+  color: var(--ff-burgundy);
+}
+
+.ff-connection-form {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1fr)
+    minmax(0, 1fr)
+    auto;
+  align-items: end;
+  gap: 16px;
+  margin-bottom: 24px;
+}
+
+.ff-dependency-list {
+  display: flex;
+  flex-direction: column;
+}
+
+.ff-dependency-row {
+  display: grid;
+  grid-template-columns:
+    minmax(0, 1fr)
+    auto
+    minmax(0, 1fr)
+    auto;
+  align-items: center;
+  gap: 16px;
+  padding: 16px 10px;
+  border-top: 1px solid var(--ff-border);
+  font-size: 15px;
+}
+
+.ff-dependency-row.is-selected {
+  background: var(--ff-paper);
+}
+
+.ff-dependency-arrow {
+  color: var(--ff-rose);
+}
+
+.ff-remove-connection {
+  border: 0;
+  background: transparent;
+  padding: 8px;
+  color: var(--ff-error);
+  font-family: var(--ff-font-body);
+  font-weight: 600;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.ff-remove-connection:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+@media (max-width: 760px) {
+  .ff-graph-canvas {
+    height: 400px;
+  }
+
+  .ff-graph-connections {
+    padding: 18px;
+  }
+
+  .ff-connection-form {
+    grid-template-columns: 1fr;
+  }
+
+  .ff-dependency-row {
+    grid-template-columns:
+      minmax(0, 1fr)
+      auto
+      minmax(0, 1fr);
+    gap: 8px;
+  }
+
+  .ff-remove-connection {
+    grid-column: 1 / -1;
+    justify-self: end;
+  }
+}

@@ -23,6 +23,8 @@ import { authenticate } from "./middleware/authenticate.js";
 import { createCorsOptions } from "./middleware/corsOptions.js";
 import { createAuthRateLimiter } from "./middleware/authRateLimiter.js";
 import { httpLogSerializers } from "./middleware/httpLogSerializers.js";
+import workflowDependencyRoutes from "./routes/workflowDependencyRoutes.js";
+import executionDetailsRoutes from "./routes/executionDetailsRoutes.js";
 
 const app = express();
 
@@ -62,10 +64,10 @@ app.post(
 );
 
 app.use(express.json({ limit: "100kb" }));
-
 app.use("/api/auth", authRoutes);
-
 app.use("/api/workflows", authenticate);
+app.use("/api/workflows/:id/dependencies", workflowDependencyRoutes);
+app.use("/api/workflows/:id/executions/:executionId", executionDetailsRoutes);
 
 // Health-check endpoint
 app.get("/api/health", (req, res) => {
