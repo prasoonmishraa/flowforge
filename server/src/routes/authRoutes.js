@@ -15,6 +15,7 @@ import {
 } from "../services/authSessionService.js";
 
 import { createCorsOptions } from "../middleware/corsOptions.js";
+import { registerSchema, loginSchema } from "../validators/authValidator.js";
 
 const router = Router();
 
@@ -124,12 +125,39 @@ async function establishSession(req, res, userId) {
   });
 }
 
+function validateCredentials(schema, body, res) {
+  const validation = schema.safeParse(body);
+
+  if (!validation.success) {
+    res.status(400).json({
+      error: {
+        code: "VALIDATION_ERROR",
+        message: "Invalid authentication data",
+        details: validation.error.issues.map((issue) => ({
+          field: issue.path.join("."),
+          message: issue.message,
+        })),
+      },
+    });
+
+    return null;
+  }
+
+  return validation.data;
+}
+
 router.post(
   "/register",
   validateOptionalSessionRequest,
   async (req, res, next) => {
     try {
-      const result = await registerUser(req.body);
+      const credentials = validateCredentials(registerSchema, req.body, res);
+
+      if (!credentials) {
+        return;
+      }
+
+      const result = await registerUser(credentials);
 
       await establishSession(req, res, result.user.id);
 
@@ -145,7 +173,13 @@ router.post(
   validateOptionalSessionRequest,
   async (req, res, next) => {
     try {
-      const result = await loginUser(req.body);
+      const credentials = validateCredentials(loginSchema, req.body, res);
+
+      if (!credentials) {
+        return;
+      }
+
+      const result = await loginUser(credentials);
 
       await establishSession(req, res, result.user.id);
 

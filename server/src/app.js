@@ -25,8 +25,14 @@ import { createAuthRateLimiter } from "./middleware/authRateLimiter.js";
 import { httpLogSerializers } from "./middleware/httpLogSerializers.js";
 import workflowDependencyRoutes from "./routes/workflowDependencyRoutes.js";
 import executionDetailsRoutes from "./routes/executionDetailsRoutes.js";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 const app = express();
+
+if (process.env.RENDER === "true") {
+  app.set("trust proxy", 1);
+}
 
 app.use(helmet());
 
@@ -86,6 +92,10 @@ app.get("/api/health/ready", async (req, res, next) => {
     next(error);
   }
 });
+
+if (process.env.SERVE_CLIENT === "true") {
+  app.use("/api/metrics", notFoundHandler);
+}
 
 app.get("/api/metrics/outbox", async (req, res, next) => {
   try {
@@ -802,6 +812,24 @@ app.get("/api/workflows/:id/executions", async (req, res, next) => {
     client?.release();
   }
 });
+
+if (process.env.SERVE_CLIENT === "true") {
+  const clientDist = fileURLToPath(
+    new URL("../../client/dist/", import.meta.url),
+  );
+
+  app.use("/api", notFoundHandler);
+
+  app.use(express.static(clientDist, { index: false }));
+
+  app.get(/.*/, (req, res, next) => {
+    if (!req.accepts("html") || path.extname(req.path)) {
+      return next();
+    }
+
+    res.sendFile(path.join(clientDist, "index.html"));
+  });
+}
 
 app.use(notFoundHandler);
 app.use(errorHandler);

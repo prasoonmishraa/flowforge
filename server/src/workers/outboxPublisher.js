@@ -5,13 +5,13 @@ import logger from "../logger.js";
 import { publishOutboxBatch } from "./publishOutboxBatch.js";
 import IORedis from "ioredis";
 import { startHeartbeat } from "../services/heartbeat.js";
+import { createRedisOptions } from "../config/connections.js";
 
 const PUBLISH_INTERVAL = 3000;
 const BATCH_SIZE = 10;
 
 const heartbeatRedis = new IORedis({
-  host: process.env.REDIS_HOST,
-  port: Number(process.env.REDIS_PORT),
+  ...createRedisOptions(),
   maxRetriesPerRequest: 1,
 });
 

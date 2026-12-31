@@ -1,10 +1,10 @@
 import pool from "../db.js";
 import IORedis from "ioredis";
 import { checkProcessHealth } from "./checkProcessHealth.js";
+import { createRedisOptions } from "../config/connections.js";
 
 export const redis = new IORedis({
-  host: process.env.REDIS_HOST,
-  port: Number(process.env.REDIS_PORT),
+  ...createRedisOptions(),
   lazyConnect: true,
   connectTimeout: 2000,
   maxRetriesPerRequest: 1,
